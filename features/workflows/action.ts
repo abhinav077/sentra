@@ -7,6 +7,7 @@ import { revalidatePath } from "next/cache"
 import { redirect } from "next/navigation"
 import { after } from "next/server"
 
+import { getOrgPlan } from "@/features/billing/server"
 import { getLiveblocks } from "@/lib/liveblocks"
 import { rateLimit, rateLimitMessage } from "@/lib/rate-limit"
 import { classifyError } from "@/src/trigger/retry"
@@ -26,6 +27,7 @@ import {
   EXTRACT_FIELD_TYPE_LABELS,
   parseExtractFields,
 } from "./lib/extract-fields"
+import { graphSizeProblem } from "./lib/graph-limits"
 import { validateWorkflow, type ValidationIssue } from "./lib/validate"
 import { createStarterGraph, type WorkflowGraph } from "./nodes/workflow-graph"
 import { startWorkflowRun } from "./start-run"
@@ -68,6 +70,10 @@ export async function updateWorkflowGraphAction(
 ) {
   const orgId = await requireOrg()
 
+  // The graph comes from the browser: refuse one that is too large to keep.
+  const tooLarge = graphSizeProblem(graph)
+  if (tooLarge) throw new Error(tooLarge)
+
   await updateWorkflowGraph(orgId, workflowId, graph)
 }
 
@@ -93,8 +99,14 @@ export async function deleteWorkflowAction(workflowId: string) {
 export type RunWorkflowResult =
   | { ok: true; runId: string }
   // `limit` is set when the org's plan or a rate limit stopped the run,
-  // rather than a problem with the graph.
-  | { ok: false; issues: ValidationIssue[]; limit?: boolean }
+  // rather than a problem with the graph; `upgrade` when the Pro plan would
+  // have allowed it.
+  | {
+      ok: false
+      issues: ValidationIssue[]
+      limit?: boolean
+      upgrade?: boolean
+    }
 
 // Runs the graph as it currently is on the canvas (which may be a few
 // milliseconds ahead of the debounced copy in the database).
@@ -119,6 +131,11 @@ export async function runWorkflowAction(
     return { ok: false, issues: [{ message: "Workflow not found." }] }
   }
 
+  const tooLarge = graphSizeProblem(graph)
+  if (tooLarge) {
+    return { ok: false, issues: [{ message: tooLarge }] }
+  }
+
   const issues = validateWorkflow(graph)
   if (issues.length > 0) {
     return { ok: false, issues }
@@ -135,7 +152,12 @@ export async function runWorkflowAction(
     inputs,
   })
   if (!started.ok) {
-    return { ok: false, issues: [{ message: started.message }], limit: true }
+    return {
+      ok: false,
+      issues: [{ message: started.message }],
+      limit: true,
+      upgrade: (await getOrgPlan(orgId)) === "free",
+    }
   }
 
   return { ok: true, runId: started.runId }
