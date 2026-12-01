@@ -53,6 +53,9 @@ async function requireOrgUser() {
 export async function createWorkflowAction(name: string) {
   const orgId = await requireOrg()
 
+  const limited = await rateLimit("create", orgId)
+  if (!limited.ok) throw new Error(rateLimitMessage(limited))
+
   const [workflow] = await createWorkflow(orgId, name, createStarterGraph())
 
   revalidatePath("/workflows", "layout")
