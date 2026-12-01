@@ -1,9 +1,12 @@
 import { clerkMiddleware } from "@clerk/nextjs/server"
 
 export default clerkMiddleware(async (auth, request) => {
-  const isPublicRoute = /^\/(sign-in|sign-up)(\/|$)/.test(
-    request.nextUrl.pathname
-  )
+  // Sign-in pages, public share links (/share, /api/share) and workflow
+  // webhooks (/api/hooks) are open; those check their own secret token.
+  const isPublicRoute =
+    /^\/(sign-in|sign-up|share|api\/share|api\/hooks)(\/|$)/.test(
+      request.nextUrl.pathname
+    )
 
   if (!isPublicRoute) {
     await auth.protect()

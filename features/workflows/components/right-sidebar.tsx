@@ -8,9 +8,12 @@ import {
   useStore,
 } from "@xyflow/react"
 import {
+  Bell,
   Eraser,
+  History,
   MoreHorizontal,
   Play,
+  Share2,
   Square,
   Trash2,
   TriangleAlert,
@@ -40,6 +43,7 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { Input } from "@/components/ui/input"
@@ -59,9 +63,13 @@ import {
   renameReferences,
 } from "@/features/workflows/lib/execution"
 import { cn } from "@/lib/utils"
-import { FieldsInput } from "./fields-input"
+import { FieldControl } from "./field-control"
+import { NotificationsDialog } from "./notifications-dialog"
 import { useRun } from "./run-context"
+import { ShareDialog } from "./share-dialog"
+import { TriggerSettings } from "./trigger-settings"
 import { useAddNode } from "./use-add-node"
+import { VersionsDialog } from "./versions-dialog"
 
 import {
   nodeRegistry,
@@ -251,7 +259,13 @@ function TitleInput({ node }: { node: StepNodeType }) {
   )
 }
 
-function Inspector({ node }: { node: StepNodeType | undefined }) {
+function Inspector({
+  node,
+  workflowId,
+}: {
+  node: StepNodeType | undefined
+  workflowId: string
+}) {
   const { updateNodeData } = useReactFlow<StepNodeType, Edge>()
   const connections = useConnections(node?.id)
   // The field (and caret position) a clicked connection is inserted into.
@@ -311,55 +325,57 @@ function Inspector({ node }: { node: StepNodeType | undefined }) {
     <Section title={title} icon={<NodeIcon type={type} />}>
       <div className="flex flex-col gap-3 p-3">
         <TitleInput key={node.id} node={node} />
-        {def.fields.length === 0 ? (
-          <p className="text-xs text-muted-foreground">No properties</p>
-        ) : (
-          def.fields.map((field: NodeField) => (
-            <div key={field.key} className="flex flex-col gap-1.5">
-              <Label htmlFor={field.key} className="text-xs">
-                {field.label}
-                {field.required && (
-                  <span className="text-destructive" aria-hidden>
-                    *
-                  </span>
+        {def.fields.length === 0
+          ? def.kind !== "trigger" && (
+              <p className="text-xs text-muted-foreground">No properties</p>
+            )
+          : def.fields.map((field: NodeField) => (
+              <div key={field.key} className="flex flex-col gap-1.5">
+                <Label htmlFor={field.key} className="text-xs">
+                  {field.label}
+                  {field.required && (
+                    <span className="text-destructive" aria-hidden>
+                      *
+                    </span>
+                  )}
+                </Label>
+                {field.input ? (
+                  <FieldControl
+                    field={field}
+                    value={values[field.key] ?? ""}
+                    onChange={(value) => setValue(field.key, value)}
+                  />
+                ) : (
+                  <FieldInput
+                    field={field}
+                    value={values[field.key] ?? ""}
+                    onChange={(value) => setValue(field.key, value)}
+                    onFocus={(element) => {
+                      lastFocus.current = {
+                        key: field.key,
+                        start: element.selectionStart ?? element.value.length,
+                        end: element.selectionEnd ?? element.value.length,
+                      }
+                    }}
+                  />
                 )}
-              </Label>
-              {field.input === "fields" ? (
-                <FieldsInput
-                  id={field.key}
-                  value={values[field.key] ?? ""}
-                  onChange={(value) => setValue(field.key, value)}
-                />
-              ) : (
-                <FieldInput
-                  field={field}
-                  value={values[field.key] ?? ""}
-                  onChange={(value) => setValue(field.key, value)}
-                  onFocus={(element) => {
-                    lastFocus.current = {
-                      key: field.key,
-                      start: element.selectionStart ?? element.value.length,
-                      end: element.selectionEnd ?? element.value.length,
-                    }
-                  }}
-                />
-              )}
-              {field.hint && (
-                <p className="text-xs text-muted-foreground">{field.hint}</p>
-              )}
-              {brokenReferences(values[field.key] ?? "").map((referenced) => (
-                <p
-                  key={referenced}
-                  className="flex items-start gap-1.5 text-xs text-amber-600 dark:text-amber-400"
-                >
-                  <TriangleAlert className="mt-0.5 size-3 shrink-0" />
-                  &ldquo;{referenced}&rdquo; isn&apos;t connected before this
-                  step, so it won&apos;t be filled in.
-                </p>
-              ))}
-            </div>
-          ))
-        )}
+                {field.hint && (
+                  <p className="text-xs text-muted-foreground">{field.hint}</p>
+                )}
+                {brokenReferences(values[field.key] ?? "").map((referenced) => (
+                  <p
+                    key={referenced}
+                    className="flex items-start gap-1.5 text-xs text-amber-600 dark:text-amber-400"
+                  >
+                    <TriangleAlert className="mt-0.5 size-3 shrink-0" />
+                    &ldquo;{referenced}&rdquo; isn&apos;t connected before this
+                    step, so it won&apos;t be filled in.
+                  </p>
+                ))}
+              </div>
+            ))}
+
+        {def.kind === "trigger" && <TriggerSettings workflowId={workflowId} />}
 
         {def.fields.length > 0 && connections.length > 0 && (
           <div className="mt-1 flex flex-col gap-2 border-t border-dashed border-border pt-3">
@@ -471,6 +487,11 @@ function Palette({ selected }: { selected: StepNodeType | undefined }) {
 // The "..." menu for workflow-level actions.
 function ActionsMenu({ workflowId }: { workflowId: string }) {
   const [confirmOpen, setConfirmOpen] = useState(false)
+  // The workflow-level dialog that is open, if any.
+  const [dialog, setDialog] = useState<"notifications" | "versions" | "share">()
+  const closeDialog = (open: boolean) => {
+    if (!open) setDialog(undefined)
+  }
   const [isDeleting, startTransition] = useTransition()
   const router = useRouter()
 
@@ -509,6 +530,28 @@ function ActionsMenu({ workflowId }: { workflowId: string }) {
         <DropdownMenuContent align="start" className="min-w-48">
           <DropdownMenuItem
             className="text-xs [&_svg:not([class*='size-'])]:size-3.5"
+            onSelect={() => setDialog("versions")}
+          >
+            <History />
+            Version history
+          </DropdownMenuItem>
+          <DropdownMenuItem
+            className="text-xs [&_svg:not([class*='size-'])]:size-3.5"
+            onSelect={() => setDialog("share")}
+          >
+            <Share2 />
+            Share
+          </DropdownMenuItem>
+          <DropdownMenuItem
+            className="text-xs [&_svg:not([class*='size-'])]:size-3.5"
+            onSelect={() => setDialog("notifications")}
+          >
+            <Bell />
+            Notifications
+          </DropdownMenuItem>
+          <DropdownMenuSeparator />
+          <DropdownMenuItem
+            className="text-xs [&_svg:not([class*='size-'])]:size-3.5"
             onSelect={handleClearCache}
           >
             <Eraser />
@@ -524,6 +567,21 @@ function ActionsMenu({ workflowId }: { workflowId: string }) {
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
+      <VersionsDialog
+        workflowId={workflowId}
+        open={dialog === "versions"}
+        onOpenChange={closeDialog}
+      />
+      <ShareDialog
+        workflowId={workflowId}
+        open={dialog === "share"}
+        onOpenChange={closeDialog}
+      />
+      <NotificationsDialog
+        workflowId={workflowId}
+        open={dialog === "notifications"}
+        onOpenChange={closeDialog}
+      />
       <AlertDialog open={confirmOpen} onOpenChange={setConfirmOpen}>
         <AlertDialogContent>
           <AlertDialogHeader>
@@ -635,7 +693,7 @@ export function RightSidebar({ workflowId }: { workflowId: string }) {
           <Palette selected={selected} />
         </TabsContent>
         <TabsContent value="editor" className="flex min-h-0 flex-col">
-          <Inspector node={selected} />
+          <Inspector node={selected} workflowId={workflowId} />
         </TabsContent>
       </Tabs>
     </ResizablePanel>

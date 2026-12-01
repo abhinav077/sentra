@@ -1,34 +1,34 @@
 "use server"
 
 import { auth } from "@clerk/nextjs/server"
-import { runs, tasks } from "@trigger.dev/sdk"
+import { runs } from "@trigger.dev/sdk"
 import { NoObjectGeneratedError } from "ai"
 import { revalidatePath } from "next/cache"
 import { redirect } from "next/navigation"
 import { after } from "next/server"
 
 import { getLiveblocks } from "@/lib/liveblocks"
+import { rateLimit, rateLimitMessage } from "@/lib/rate-limit"
 import { classifyError } from "@/src/trigger/retry"
-import type { runWorkflowTask } from "@/src/trigger/run-workflow"
 import { nodeCatalog, proposeStepFix, proposeWorkflow } from "./ai"
 import {
   getRunScreenshot,
   clearStepCache,
   createWorkflow,
   deleteWorkflow,
-  insertRun,
   getRun,
   getWorkflow,
   updateWorkflowGraph,
 } from "./data"
 import type { GraphChange } from "./lib/ai-workflow"
-import { getAncestors, resolveTemplate } from "./lib/execution"
+import { getAncestors, resolveTemplate, type RunInputs } from "./lib/execution"
 import {
   EXTRACT_FIELD_TYPE_LABELS,
   parseExtractFields,
 } from "./lib/extract-fields"
 import { validateWorkflow, type ValidationIssue } from "./lib/validate"
 import { createStarterGraph, type WorkflowGraph } from "./nodes/workflow-graph"
+import { startWorkflowRun } from "./start-run"
 
 async function requireOrg() {
   const { orgId } = await auth()
@@ -88,15 +88,28 @@ export async function deleteWorkflowAction(workflowId: string) {
 }
 
 export type RunWorkflowResult =
-  { ok: true; runId: string } | { ok: false; issues: ValidationIssue[] }
+  | { ok: true; runId: string }
+  // `limit` is set when the org's plan or a rate limit stopped the run,
+  // rather than a problem with the graph.
+  | { ok: false; issues: ValidationIssue[]; limit?: boolean }
 
 // Runs the graph as it currently is on the canvas (which may be a few
 // milliseconds ahead of the debounced copy in the database).
 export async function runWorkflowAction(
   workflowId: string,
-  graph: WorkflowGraph
+  graph: WorkflowGraph,
+  inputs?: RunInputs
 ): Promise<RunWorkflowResult> {
   const { orgId, userId } = await requireOrgUser()
+
+  const limited = await rateLimit("run", orgId)
+  if (!limited.ok) {
+    return {
+      ok: false,
+      issues: [{ message: rateLimitMessage(limited) }],
+      limit: true,
+    }
+  }
 
   const workflow = await getWorkflow(orgId, workflowId)
   if (!workflow) {
@@ -110,21 +123,19 @@ export async function runWorkflowAction(
 
   await updateWorkflowGraph(orgId, workflowId, graph)
 
-  const handle = await tasks.trigger<typeof runWorkflowTask>(
-    "run-workflow",
-    { workflowId, orgId, triggeredBy: userId, graph },
-    { tags: [`org:${orgId}`, `workflow:${workflowId}`] }
-  )
-
-  // The task inserts this row too, so a failure here isn't fatal.
-  await insertRun({
-    id: handle.id,
+  const started = await startWorkflowRun({
     workflowId,
     orgId,
+    graph,
+    trigger: "manual",
     triggeredBy: userId,
-  }).catch(() => undefined)
+    inputs,
+  })
+  if (!started.ok) {
+    return { ok: false, issues: [{ message: started.message }], limit: true }
+  }
 
-  return { ok: true, runId: handle.id }
+  return { ok: true, runId: started.runId }
 }
 
 export async function cancelRunAction(runId: string) {
@@ -197,6 +208,9 @@ export async function generateWorkflowAction(
   if (!(await getWorkflow(orgId, workflowId))) {
     return { ok: false, message: "Workflow not found." }
   }
+
+  const limited = await rateLimit("ai", orgId)
+  if (!limited.ok) return { ok: false, message: rateLimitMessage(limited) }
 
   const text = request.trim()
   if (text.length < 3) {
@@ -284,6 +298,9 @@ export async function suggestStepFixAction(
   if (!node || !def) {
     return { ok: false, message: "This step is no longer on the canvas." }
   }
+
+  const limited = await rateLimit("ai", orgId)
+  if (!limited.ok) return { ok: false, message: rateLimitMessage(limited) }
 
   const error = step.error ?? "The step failed."
   const unfixable = (explanation: string): SuggestFixResult => ({

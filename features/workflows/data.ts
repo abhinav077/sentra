@@ -55,7 +55,7 @@ export function deleteWorkflow(orgId: string, id: string) {
 export function insertRun(
   run: Pick<
     typeof workflowRuns.$inferInsert,
-    "id" | "workflowId" | "orgId" | "triggeredBy"
+    "id" | "workflowId" | "orgId" | "triggeredBy" | "trigger" | "inputs"
   >
 ) {
   return db

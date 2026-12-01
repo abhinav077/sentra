@@ -12,6 +12,7 @@ import {
 } from "@/features/workflows/lib/execution"
 import { createStagehand, getBrowserProvider } from "./browser"
 import { executors, recoverPage } from "./executors"
+import { notifyRunFinished } from "./notify"
 import {
   maxAttempts,
   runWithRetries,
@@ -103,7 +104,15 @@ export const runWorkflowTask = task({
   // A browser run has side effects (clicks, emails), so don't replay it.
   retry: { maxAttempts: 1 },
   run: async (
-    { workflowId, orgId, triggeredBy, graph }: RunWorkflowPayload,
+    {
+      workflowId,
+      orgId,
+      triggeredBy,
+      trigger = "manual",
+      inputs = {},
+      limits,
+      graph,
+    }: RunWorkflowPayload,
     { ctx }
   ) => {
     const runId = ctx.run.id
@@ -124,14 +133,22 @@ export const runWorkflowTask = task({
     liveRuns.set(runId, live)
     publish(state)
 
-    await ensureRunRow({ id: runId, workflowId, orgId, triggeredBy }).catch(
-      (err) => logger.error("Could not record the run", { error: String(err) })
+    await ensureRunRow({
+      id: runId,
+      workflowId,
+      orgId,
+      triggeredBy,
+      trigger,
+      inputs,
+    }).catch((err) =>
+      logger.error("Could not record the run", { error: String(err) })
     )
 
     logger.info("Running workflow", {
       workflowId,
       steps: order.length,
       provider,
+      trigger,
     })
 
     // The browser session is created lazily so workflows without browser
@@ -160,6 +177,8 @@ export const runWorkflowTask = task({
 
     const outputsByTitle = new Map<string, Record<string, unknown>>()
     let failure: string | undefined
+    // Steps executed so far, held to the plan's cap (limits.maxSteps).
+    let executed = 0
 
     try {
       for (const id of order) {
@@ -184,6 +203,12 @@ export const runWorkflowTask = task({
         try {
           if (!executor)
             throw new StepInputError(`Unknown node type "${node.data.type}"`)
+          executed += 1
+          if (limits && executed > limits.maxSteps) {
+            throw new StepInputError(
+              `This run reached its limit of ${limits.maxSteps} steps`
+            )
+          }
 
           const values = Object.fromEntries(
             Object.entries(node.data.values ?? {}).map(([key, value]) => [
@@ -204,6 +229,7 @@ export const runWorkflowTask = task({
                 workflowId,
                 nodeId: id,
                 values,
+                inputs,
                 getStagehand,
                 useCache: number === 1,
                 timeoutMs,
@@ -261,6 +287,20 @@ export const runWorkflowTask = task({
     }
 
     await persist(runId, failure ? "failed" : "completed", state, failure)
+
+    await notifyRunFinished({
+      runId,
+      workflowId,
+      orgId,
+      status: failure ? "failed" : "completed",
+      error: failure,
+      trigger,
+      state,
+    }).catch((err) =>
+      logger.error("Could not send the run's notifications", {
+        error: String(err),
+      })
+    )
 
     if (failure) {
       throw new Error(failure)

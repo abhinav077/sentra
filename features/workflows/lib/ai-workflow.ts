@@ -27,7 +27,7 @@ export type CatalogEntry = {
     key: string
     label: string
     required?: boolean
-    input?: "fields"
+    input?: "fields" | "inputs" | "select" | "login"
   }[]
   outputs: { key: string; label: string }[]
 }

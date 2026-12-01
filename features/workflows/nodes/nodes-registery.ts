@@ -1,4 +1,6 @@
 import type { Node } from "@xyflow/react"
+
+import type { Plan } from "@/features/billing/plans"
 import {
   Bot,
   Eye,
@@ -21,9 +23,14 @@ export type NodeField = {
   placeholder?: string
   required?: boolean
   multiline?: boolean
-  // "fields" is a list of named, typed columns (see lib/extract-fields.ts),
-  // stored as JSON. Everything else is plain text.
-  input?: "fields"
+  // How the field is edited (see components/field-control.tsx). Without it,
+  // a plain text input. Whatever the editor, the value is stored as a string.
+  // - "fields": a list of named, typed columns (lib/extract-fields.ts), as JSON
+  // - "inputs": the run inputs a Start step asks for, as JSON
+  // - "select": one of `options`
+  // - "login": a saved login, by ID
+  input?: "fields" | "inputs" | "select" | "login"
+  options?: { value: string; label: string }[]
   // A line under the input in the Editor.
   hint?: string
 }
@@ -48,6 +55,8 @@ export type NodeDefinition = {
   accent: string // Tailwind classes for the icon chip color
   fields: NodeField[]
   outputs: NodeOutput[]
+  // The plan an org needs to run this step. Without it, every plan can.
+  plan?: Plan
 }
 
 export const nodeRegistry = {

@@ -2,6 +2,7 @@ import * as React from "react"
 import { OrganizationSwitcher, UserButton } from "@clerk/nextjs"
 import { auth } from "@clerk/nextjs/server"
 
+import { AppNav } from "@/components/app-nav"
 import {
   Sidebar,
   SidebarContent,
@@ -9,6 +10,7 @@ import {
   SidebarHeader,
   SidebarTrigger,
 } from "@/components/ui/sidebar"
+import { UsageMeter } from "@/features/billing/components/usage-meter"
 import { createWorkflowAction } from "@/features/workflows/action"
 import { WorkflowNav } from "@/features/workflows/components/workflow-nav"
 import { listWorkflows } from "@/features/workflows/data"
@@ -37,12 +39,14 @@ export async function AppSidebar({
         <SidebarTrigger />
       </SidebarHeader>
       <SidebarContent>
+        <AppNav />
         <WorkflowNav
           workflows={workflows}
           createWorkflow={createWorkflowAction}
         />
       </SidebarContent>
       <SidebarFooter className="group-data-[collapsible=icon]:items-center">
+        <UsageMeter />
         <UserButton
           appearance={{
             elements: {

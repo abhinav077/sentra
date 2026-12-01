@@ -1,5 +1,6 @@
 import type { Action } from "@browserbasehq/stagehand"
 import {
+  boolean,
   doublePrecision,
   index,
   integer,
@@ -8,10 +9,16 @@ import {
   primaryKey,
   text,
   timestamp,
+  unique,
   uuid,
 } from "drizzle-orm/pg-core"
 
-import type { RunState } from "@/features/workflows/lib/execution"
+import type {
+  RunInputs,
+  RunState,
+  RunTrigger,
+} from "@/features/workflows/lib/execution"
+import type { NotificationSettings } from "@/features/workflows/lib/notifications"
 import type { WorkflowGraph } from "@/features/workflows/nodes/workflow-graph"
 
 export const workflows = pgTable("workflows", {
@@ -19,6 +26,16 @@ export const workflows = pgTable("workflows", {
   orgId: text("org_id").notNull(),
   name: text("name").notNull(),
   graph: jsonb("graph").$type<WorkflowGraph>(),
+  // Schedule: a cron expression in a timezone. triggerScheduleId is the
+  // Trigger.dev schedule that fires it (set while the schedule is on).
+  scheduleCron: text("schedule_cron"),
+  scheduleTimezone: text("schedule_timezone"),
+  scheduleEnabled: boolean("schedule_enabled").notNull().default(false),
+  triggerScheduleId: text("trigger_schedule_id"),
+  // The secret in the workflow's webhook URL. Null while the webhook is off.
+  webhookToken: text("webhook_token").unique(),
+  // Who to tell when a run ends.
+  notifications: jsonb("notifications").$type<NotificationSettings>(),
   createdAt: timestamp("created_at").defaultNow().notNull(),
   updatedAt: timestamp("updated_at").defaultNow().notNull(),
 })
@@ -39,6 +56,9 @@ export const workflowRuns = pgTable(
       .references(() => workflows.id, { onDelete: "cascade" }),
     orgId: text("org_id").notNull(),
     triggeredBy: text("triggered_by"),
+    // What started the run, and the input values it was started with.
+    trigger: text("trigger").$type<RunTrigger>().notNull().default("manual"),
+    inputs: jsonb("inputs").$type<RunInputs>(),
     status: text("status").$type<WorkflowRunStatus>().notNull(),
     browserProvider: text("browser_provider"),
     browserSessionId: text("browser_session_id"),
@@ -98,3 +118,84 @@ export const stepCache = pgTable(
 )
 
 export type StepCacheEntry = typeof stepCache.$inferSelect
+
+// A saved copy of a workflow's graph that it can be restored to.
+export const workflowVersions = pgTable(
+  "workflow_versions",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    workflowId: uuid("workflow_id")
+      .notNull()
+      .references(() => workflows.id, { onDelete: "cascade" }),
+    orgId: text("org_id").notNull(),
+    label: text("label"),
+    // "manual" = saved by a person, "auto" = saved by the app (before a
+    // restore, an AI edit…), "restore" = the result of restoring a version.
+    source: text("source")
+      .$type<"manual" | "auto" | "restore">()
+      .notNull()
+      .default("manual"),
+    graph: jsonb("graph").$type<WorkflowGraph>().notNull(),
+    createdBy: text("created_by"),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+  },
+  (table) => [
+    index("workflow_versions_workflow_idx").on(
+      table.workflowId,
+      table.createdAt
+    ),
+  ]
+)
+
+export type WorkflowVersion = typeof workflowVersions.$inferSelect
+
+// A public, read-only link to a workflow (and one of its runs). The token is
+// the secret in the URL; deleting the row turns the link off.
+export const workflowShares = pgTable("workflow_shares", {
+  token: text("token").primaryKey(),
+  workflowId: uuid("workflow_id")
+    .notNull()
+    .unique()
+    .references(() => workflows.id, { onDelete: "cascade" }),
+  orgId: text("org_id").notNull(),
+  // The run whose result and replay the link shows. Null = the latest run.
+  runId: text("run_id").references(() => workflowRuns.id, {
+    onDelete: "set null",
+  }),
+  createdBy: text("created_by"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+})
+
+export type WorkflowShare = typeof workflowShares.$inferSelect
+
+// A site login an org has saved for its workflows. The password is encrypted
+// with lib/secrets.ts and only decrypted inside a run.
+export const savedLogins = pgTable(
+  "saved_logins",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    orgId: text("org_id").notNull(),
+    name: text("name").notNull(),
+    loginUrl: text("login_url").notNull(),
+    username: text("username").notNull(),
+    password: text("password").notNull(),
+    // The Browserbase context (or local profile) that keeps this login's
+    // cookies between runs.
+    browserContextId: text("browser_context_id"),
+    createdBy: text("created_by"),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+    updatedAt: timestamp("updated_at").defaultNow().notNull(),
+    lastUsedAt: timestamp("last_used_at"),
+  },
+  (table) => [unique("saved_logins_org_name").on(table.orgId, table.name)]
+)
+
+export type SavedLogin = typeof savedLogins.$inferSelect
+
+// Request counters for rate limiting: one row per key (e.g. "ai:org_123"),
+// counting requests since windowStart.
+export const rateLimits = pgTable("rate_limits", {
+  key: text("key").primaryKey(),
+  windowStart: timestamp("window_start").defaultNow().notNull(),
+  count: integer("count").notNull().default(0),
+})

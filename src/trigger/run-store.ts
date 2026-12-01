@@ -8,7 +8,11 @@ import {
   workflowRuns,
   type WorkflowRunStatus,
 } from "@/lib/db/schema"
-import type { RunState } from "@/features/workflows/lib/execution"
+import type {
+  RunInputs,
+  RunState,
+  RunTrigger,
+} from "@/features/workflows/lib/execution"
 
 // Database writes made by the run-workflow task.
 
@@ -17,6 +21,8 @@ export async function ensureRunRow(run: {
   workflowId: string
   orgId: string
   triggeredBy?: string
+  trigger?: RunTrigger
+  inputs?: RunInputs
 }) {
   // The server action inserts this row too; whichever runs first wins.
   await db

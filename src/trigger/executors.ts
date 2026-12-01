@@ -4,7 +4,7 @@ import { generateText } from "ai"
 import { Resend } from "resend"
 import { z } from "zod"
 
-import type { StepState } from "@/features/workflows/lib/execution"
+import type { RunInputs, StepState } from "@/features/workflows/lib/execution"
 import {
   extractColumns,
   parseExtractFields,
@@ -23,6 +23,8 @@ export type ExecutorContext = {
   workflowId: string
   nodeId: string
   values: Record<string, string>
+  // The values the run was started with (see the Start step).
+  inputs: RunInputs
   getStagehand: () => Promise<Stagehand>
   // Whether an Act step may replay its cached action (false on retries).
   useCache: boolean
@@ -116,7 +118,11 @@ const FIELD_SCHEMAS: Record<ExtractFieldType, () => z.ZodType> = {
 }
 
 export const executors: Record<string, Executor> = {
-  start: async () => ({ startedAt: new Date().toISOString() }),
+  // Outputs the run's inputs, so later steps can use {{Start.<name>}}.
+  start: async ({ inputs }) => ({
+    ...inputs,
+    startedAt: new Date().toISOString(),
+  }),
 
   "open-url": async ({ values, getStagehand, timeoutMs }) => {
     const url = normalizeUrl(required(values, "url", "URL"))

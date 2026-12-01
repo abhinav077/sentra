@@ -66,10 +66,26 @@ export function markStopped(state: RunState): RunState {
   }
 }
 
+// What started a run.
+export type RunTrigger = "manual" | "schedule" | "webhook"
+
+// The values a run was started with, by input name. The Start step outputs
+// them, so later steps reference them as {{Start.<name>}}.
+export type RunInputs = Record<string, string>
+
+// Caps a run must stay within, set from the org's plan when the run starts.
+export type RunLimits = {
+  // Steps the run may execute in total (each pass of a loop counts).
+  maxSteps: number
+}
+
 export type RunWorkflowPayload = {
   workflowId: string
   orgId: string
   triggeredBy?: string
+  trigger?: RunTrigger
+  inputs?: RunInputs
+  limits?: RunLimits
   graph: WorkflowGraph
 }
 
