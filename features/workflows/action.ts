@@ -4,6 +4,7 @@ import { auth } from "@clerk/nextjs/server"
 import { runs, tasks } from "@trigger.dev/sdk"
 import { revalidatePath } from "next/cache"
 import { redirect } from "next/navigation"
+import { after } from "next/server"
 
 import { getLiveblocks } from "@/lib/liveblocks"
 import type { runWorkflowTask } from "@/src/trigger/run-workflow"
@@ -50,10 +51,13 @@ export async function deleteWorkflowAction(workflowId: string) {
   const [deleted] = await deleteWorkflow(orgId, workflowId)
 
   if (deleted) {
-    // The canvas lives in a Liveblocks room named after the workflow.
-    await getLiveblocks()
-      .deleteRoom(workflowId)
-      .catch(() => undefined)
+    // The canvas lives in a Liveblocks room named after the workflow. Clean it
+    // up after responding so the user isn't kept waiting.
+    after(() =>
+      getLiveblocks()
+        .deleteRoom(workflowId)
+        .catch(() => undefined)
+    )
   }
 
   // The client navigates home itself once this resolves.
