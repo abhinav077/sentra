@@ -31,8 +31,10 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip"
 import { toGraph, wouldCreateCycle } from "@/features/workflows/lib/execution"
+import { layoutColumns } from "@/features/workflows/lib/layout"
 import type { StepNodeType } from "@/features/workflows/nodes/nodes-registery"
 import type { WorkflowGraph } from "@/features/workflows/nodes/workflow-graph"
+import { AiPrompt } from "./ai-prompt"
 import { QuickAddProvider, useQuickAdd } from "./quick-add"
 import { StepNode } from "./step-nodes"
 import { NODE_SIZE } from "./use-add-node"
@@ -64,8 +66,8 @@ function isTypingTarget(target: EventTarget | null) {
   )
 }
 
-// Arranges nodes left to right by depth from the trigger (longest path), with
-// nodes of the same depth stacked vertically.
+// Arranges nodes left to right by depth from the trigger, with nodes of the
+// same depth stacked vertically.
 function useTidyUp() {
   const { getNodes, getEdges, updateNode, fitView } = useReactFlow<
     StepNodeType,
@@ -74,50 +76,18 @@ function useTidyUp() {
   const room = useRoom()
 
   return useCallback(() => {
-    const nodes = getNodes()
-    const edges = getEdges()
-    const depth = new Map<string, number>(nodes.map((n) => [n.id, 0]))
-
-    // Relax edges repeatedly; the graph has no cycles, so this settles.
-    for (let i = 0; i < nodes.length; i++) {
-      let changed = false
-      for (const edge of edges) {
-        const next = (depth.get(edge.source) ?? 0) + 1
-        if (depth.has(edge.target) && next > depth.get(edge.target)!) {
-          depth.set(edge.target, next)
-          changed = true
-        }
-      }
-      if (!changed) break
-    }
-
-    const columns = new Map<number, StepNodeType[]>()
-    for (const node of [...nodes].sort((a, b) => a.position.y - b.position.y)) {
-      const column = depth.get(node.id) ?? 0
-      columns.set(column, [...(columns.get(column) ?? []), node])
-    }
-
-    // Each column starts after the widest step of the one before it.
-    const columnX = new Map<number, number>()
-    let x = 0
-    for (const column of [...columns.keys()].sort((a, b) => a - b)) {
-      columnX.set(column, x)
-      const widest = Math.max(
-        ...columns
-          .get(column)!
-          .map((node) => node.measured?.width ?? NODE_SIZE.width)
-      )
-      x += widest + 100
-    }
+    const positions = layoutColumns(
+      getNodes().map((node) => ({
+        id: node.id,
+        y: node.position.y,
+        width: node.measured?.width ?? NODE_SIZE.width,
+        height: node.measured?.height ?? NODE_SIZE.height,
+      })),
+      getEdges()
+    )
     // One undo step for the whole rearrangement.
     room.batch(() => {
-      for (const [column, members] of columns) {
-        let y = 0
-        for (const node of members) {
-          updateNode(node.id, { position: { x: columnX.get(column)!, y } })
-          y += (node.measured?.height ?? NODE_SIZE.height) + 48
-        }
-      }
+      for (const [id, position] of positions) updateNode(id, { position })
     })
 
     window.requestAnimationFrame(() => void fitView({ duration: 300 }))
@@ -310,6 +280,9 @@ function Flow({ workflowId, initialGraph, saveGraph }: CanvasFlowProps) {
       </Panel>
       <Panel position="top-right">
         <AvatarStack />
+      </Panel>
+      <Panel position="bottom-center">
+        <AiPrompt workflowId={workflowId} />
       </Panel>
     </ReactFlow>
   )

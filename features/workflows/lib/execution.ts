@@ -218,6 +218,14 @@ export function getReferencedTitles(value: string) {
   return [...value.matchAll(referencePattern)].map((match) => match[1].trim())
 }
 
+// Every {{Title.key}} reference in a value.
+export function getReferences(value: string) {
+  return [...value.matchAll(referencePattern)].map((match) => ({
+    title: match[1].trim(),
+    key: match[2],
+  }))
+}
+
 type FlowNode = GraphNode & { [key: string]: unknown }
 type FlowEdge = GraphEdge & { [key: string]: unknown }
 

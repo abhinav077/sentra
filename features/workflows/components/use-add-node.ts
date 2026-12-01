@@ -5,6 +5,7 @@ import { type Edge, useReactFlow, useStoreApi } from "@xyflow/react"
 import { useRoom } from "@liveblocks/react/suspense"
 import { toast } from "sonner"
 
+import { NODE_SIZE } from "@/features/workflows/lib/layout"
 import {
   nodeRegistry,
   type NodeDefinition,
@@ -12,9 +13,7 @@ import {
   type StepNodeType,
 } from "@/features/workflows/nodes/nodes-registery"
 
-// Rough rendered size of a StepNode, used before React Flow has measured it.
-// Every step is this wide (see step-nodes.tsx), so layouts never overlap.
-export const NODE_SIZE = { width: 260, height: 90 }
+export { NODE_SIZE }
 const GAP = { x: 80, y: 40 }
 
 const escapeRegExp = (value: string) =>

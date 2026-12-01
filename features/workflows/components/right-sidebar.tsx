@@ -449,6 +449,7 @@ function Palette({ selected }: { selected: StepNodeType | undefined }) {
                           def.kind === "action" ? selected?.id : undefined,
                       })
                     }
+                    title={def.description}
                     className="justify-start gap-2.5 px-1.5 text-xs"
                   >
                     <NodeIcon type={def.type as NodeType} />

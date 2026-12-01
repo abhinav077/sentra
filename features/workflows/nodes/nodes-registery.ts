@@ -41,6 +41,9 @@ export type NodeDefinition = {
   type: string
   kind: StepNodeKind
   label: string
+  // What the step does, in one or two sentences. Shown as a tooltip in the
+  // Toolbar and given to the AI workflow builder.
+  description: string
   icon: LucideIcon
   accent: string // Tailwind classes for the icon chip color
   fields: NodeField[]
@@ -52,6 +55,7 @@ export const nodeRegistry = {
     type: "start",
     kind: "trigger",
     label: "Start",
+    description: "Starts the workflow when Run is pressed.",
     icon: MousePointerClick,
     accent: "bg-blue-500 text-white",
     fields: [],
@@ -61,6 +65,8 @@ export const nodeRegistry = {
     type: "open-url",
     kind: "action",
     label: "Open URL",
+    description:
+      "Opens a web page in the browser. Every browser workflow begins with one.",
     icon: Globe,
     accent: "bg-emerald-500 text-white",
     fields: [
@@ -80,6 +86,8 @@ export const nodeRegistry = {
     type: "act",
     kind: "action",
     label: "Act",
+    description:
+      "Does one thing on the current page, described in plain language: click, type, select, scroll or press a key.",
     icon: WandSparkles,
     accent: "bg-violet-500 text-white",
     fields: [
@@ -101,6 +109,8 @@ export const nodeRegistry = {
     type: "extract",
     kind: "action",
     label: "Extract",
+    description:
+      "Reads information from the current page. With fields it returns one row per item; without them, free text.",
     icon: Table,
     accent: "bg-amber-500 text-white",
     fields: [
@@ -127,6 +137,8 @@ export const nodeRegistry = {
     type: "observe",
     kind: "action",
     label: "Observe",
+    description:
+      "Lists the elements on the current page that match a description, without clicking anything.",
     icon: Eye,
     accent: "bg-sky-500 text-white",
     fields: [
@@ -147,6 +159,8 @@ export const nodeRegistry = {
     type: "agent",
     kind: "action",
     label: "Agent",
+    description:
+      "Works towards a goal on its own across many pages and actions. Slow and costly; for tasks that can't be spelled out as steps.",
     icon: Bot,
     accent: "bg-rose-500 text-white",
     fields: [
@@ -168,6 +182,8 @@ export const nodeRegistry = {
     type: "transform",
     kind: "action",
     label: "AI Transform",
+    description:
+      "Rewrites text with AI, without the browser: summarize, translate, classify or reformat an earlier step's output.",
     icon: Sparkles,
     accent: "bg-fuchsia-500 text-white",
     fields: [
@@ -192,6 +208,7 @@ export const nodeRegistry = {
     type: "send-email",
     kind: "action",
     label: "Send Email",
+    description: "Sends a plain-text email.",
     icon: Mail,
     accent: "bg-orange-500 text-white",
     fields: [
