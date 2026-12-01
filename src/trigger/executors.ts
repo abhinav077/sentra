@@ -124,6 +124,13 @@ export const executors: Record<string, Executor> = {
     const page = stagehand.context.activePage() ?? stagehand.context.pages()[0]
     if (!page) throw new Error("No browser page is available")
     await page.goto(url, { waitUntil: "domcontentloaded", timeoutMs })
+    // An address that doesn't resolve lands on Chrome's own error page
+    // without goto failing.
+    if (page.url().startsWith("chrome-error://")) {
+      throw new Error(
+        `${url} could not be loaded. The address may be wrong, or the site may be down.`
+      )
+    }
     return { url: page.url(), title: await page.title() }
   },
 
