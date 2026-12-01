@@ -28,6 +28,7 @@ import {
 } from "@/features/workflows/nodes/nodes-registery"
 import { cn } from "@/lib/utils"
 import { type RunSummary, useRun } from "./run-context"
+import { RunMediaButton } from "./run-media"
 
 function PanelLabel({ children }: { children: React.ReactNode }) {
   return (
@@ -256,9 +257,12 @@ function RunSummaryLine({ run }: { run: RunSummary }) {
   ].filter(Boolean)
 
   return (
-    <p className="py-1 pr-2 pl-8 text-xs text-muted-foreground">
-      {parts.join(" · ")}
-    </p>
+    <div className="flex items-center gap-2 py-1 pr-2 pl-8 text-xs text-muted-foreground">
+      <span className="truncate">{parts.join(" · ")}</span>
+      <span className="ml-auto shrink-0">
+        <RunMediaButton run={run} />
+      </span>
+    </div>
   )
 }
 

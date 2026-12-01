@@ -23,6 +23,18 @@ export async function ensureRunRow(run: {
     .onConflictDoNothing()
 }
 
+// Saved as soon as the browser starts so the live view can find the session.
+export async function setRunBrowser(
+  runId: string,
+  provider: string,
+  sessionId: string | undefined
+) {
+  await db
+    .update(workflowRuns)
+    .set({ browserProvider: provider, browserSessionId: sessionId ?? null })
+    .where(eq(workflowRuns.id, runId))
+}
+
 export async function saveScreenshot(
   runId: string,
   nodeId: string,

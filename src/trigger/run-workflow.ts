@@ -12,7 +12,12 @@ import {
 } from "@/features/workflows/lib/execution"
 import { createStagehand, getBrowserProvider } from "./browser"
 import { executors } from "./executors"
-import { ensureRunRow, finishRunRow, saveScreenshot } from "./run-store"
+import {
+  ensureRunRow,
+  finishRunRow,
+  saveScreenshot,
+  setRunBrowser,
+} from "./run-store"
 
 const BROWSER_STEPS = new Set([
   "open-url",
@@ -133,6 +138,9 @@ export const runWorkflowTask = task({
           sessionId: stagehand.browserbaseSessionID,
         }
         publish(state)
+        await setRunBrowser(runId, provider, state.browser.sessionId).catch(
+          () => undefined
+        )
         logger.info("Browser session started", {
           provider,
           sessionUrl: stagehand.browserbaseSessionURL,
