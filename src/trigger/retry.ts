@@ -42,6 +42,7 @@ export function classifyError(error: unknown): ErrorKind {
 // they get one retry; Start never fails.
 const MAX_ATTEMPTS: Record<string, number> = {
   "open-url": 3,
+  login: 2,
   act: 3,
   extract: 3,
   observe: 3,
@@ -66,6 +67,7 @@ export const MAX_WAIT_SECONDS = 300
 // The longest one attempt of each step type may take.
 const STEP_TIMEOUT_MS: Record<string, number> = {
   "open-url": 30_000,
+  login: 90_000,
   act: 60_000,
   extract: 90_000,
   observe: 60_000,

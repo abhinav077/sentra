@@ -14,6 +14,7 @@ out each step while the canvas and the logs panel update live.
   | --- | --- | --- |
   | Start | Trigger: the workflow begins here, with the inputs it asks for | its inputs, `startedAt` |
   | Open URL | Navigates the browser | `url`, `title` |
+  | Log in | Signs in with a saved login (password encrypted, never sent to the AI) and stays signed in between runs | `url`, `loggedIn`, `sessionReused`, `message` |
   | Act | One natural-language action ("click Sign in") | `message`, `success`, `url` |
   | Extract | Pulls data from the page | `extraction`, `url` |
   | Observe | Lists matching elements and actions on the page | `actions`, `url` |

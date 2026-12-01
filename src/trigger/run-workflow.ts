@@ -11,7 +11,8 @@ import {
   type RunWorkflowPayload,
   type TokenUsage,
 } from "@/features/workflows/lib/execution"
-import { createStagehand, getBrowserProvider } from "./browser"
+import { findRunLoginId } from "@/features/logins/lib/logins"
+import { getBrowserProvider, openBrowser } from "./browser"
 import { executors, recoverPage } from "./executors"
 import { notifyRunFinished } from "./notify"
 import {
@@ -171,13 +172,24 @@ export const runWorkflowTask = task({
     })
 
     // The browser session is created lazily so workflows without browser
-    // steps (e.g. Start → Send Email) never open one.
+    // steps (e.g. Start → Send Email) never open one. When the run has a Log
+    // in step, the browser starts from the kept session of the first one, so
+    // the site is still signed in from an earlier run.
     const getStagehand = async () => {
       if (!live.stagehand) {
-        const stagehand = createStagehand(provider)
-        live.stagehand = stagehand
         live.browserStartedAt = Date.now()
-        await stagehand.init()
+        const stagehand = await openBrowser({
+          provider,
+          orgId,
+          loginId: findRunLoginId(graph.nodes, order),
+          // Set before the browser has started, so onCancel can close it.
+          onCreate: (created) => (live.stagehand = created),
+        }).catch((error) => {
+          // Let a retry of the step start a browser of its own.
+          live.stagehand = undefined
+          throw error
+        })
+        live.stagehand = stagehand
         state.browser = {
           provider,
           sessionId: stagehand.browserbaseSessionID,
@@ -242,6 +254,7 @@ export const runWorkflowTask = task({
               attempt: (number) =>
                 executor({
                   workflowId,
+                  orgId,
                   nodeId: id,
                   values,
                   inputs,
