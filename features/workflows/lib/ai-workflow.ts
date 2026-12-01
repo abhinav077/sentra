@@ -28,11 +28,27 @@ export type CatalogEntry = {
     label: string
     required?: boolean
     input?: "fields" | "inputs" | "select" | "login"
+    // A select's allowed values.
+    options?: string[]
+    // A credential (a webhook URL, an API key). The AI never sees its value.
+    secret?: boolean
   }[]
   outputs: { key: string; label: string }[]
+  // A Condition or a Loop: a step with more than one output. The short form
+  // can't say which output a step hangs off, so the AI doesn't build these.
+  branches?: boolean
 }
 
 export type NodeCatalog = Record<string, CatalogEntry>
+
+// What the AI is shown in place of a secret field's value. Getting it back
+// unchanged means "keep the value the step has".
+export const SECRET_MASK = "(hidden)"
+
+// True when the workflow has a Condition or a Loop, which the AI can't edit.
+export function hasBranches(graph: WorkflowGraph, catalog: NodeCatalog) {
+  return graph.nodes.some((node) => catalog[node.data.type]?.branches)
+}
 
 // A step as the AI sees it. The trigger isn't listed; it is always "start".
 export type ProposedStep = {
@@ -89,7 +105,7 @@ export function describeGraph(graph: WorkflowGraph, catalog: NodeCatalog) {
         const parsed = parseExtractFields(value)
         if (parsed.length > 0) fields = parsed
       } else if (value) {
-        values[field.key] = value
+        values[field.key] = field.secret ? SECRET_MASK : value
       }
     }
     return {
@@ -146,7 +162,7 @@ export function buildGraph({
   }
 
   const actionTypes = Object.keys(catalog).filter(
-    (type) => catalog[type].kind === "action"
+    (type) => catalog[type].kind === "action" && !catalog[type].branches
   )
   const nodeIdByStepId = new Map<string, string>([[TRIGGER_ID, trigger.id]])
   const titles = new Set<string>([trigger.data.title])
@@ -156,7 +172,7 @@ export function buildGraph({
   for (const [index, step] of steps.slice(0, MAX_AI_STEPS).entries()) {
     const def = catalog[step.type]
     const name = cleanTitle(step.title ?? "") || `step ${index + 1}`
-    if (!def || def.kind !== "action") {
+    if (!def || def.kind !== "action" || def.branches) {
       issues.push(
         `"${name}": "${step.type}" is not a step type. Use one of: ${actionTypes.join(", ")}.`
       )
@@ -177,22 +193,34 @@ export function buildGraph({
     }
     titles.add(title)
 
+    const existingId = ids.get(stepId)
+    const existing = existingId ? currentById.get(existingId) : undefined
+    const kept =
+      existing?.data.type === step.type ? (existing.data.values ?? {}) : {}
+
     const values: Record<string, string> = {}
     for (const field of def.fields) {
-      const value =
+      let value =
         field.input === "fields"
           ? serializeExtractFields(
               parseExtractFields(JSON.stringify(step.fields ?? []))
             )
           : String(step.values?.[field.key] ?? "").trim()
+      // The AI was shown a mask instead of the secret; the step keeps what
+      // it had.
+      if (field.secret && value === SECRET_MASK) value = kept[field.key] ?? ""
+      if (field.options && value && !field.options.includes(value)) {
+        issues.push(
+          `"${title}": ${field.key} must be one of ${field.options.join(", ")}, not "${value}".`
+        )
+        continue
+      }
       if (value) values[field.key] = value
       else if (field.required) {
         issues.push(`"${title}": ${field.label} (${field.key}) is required.`)
       }
     }
 
-    const existingId = ids.get(stepId)
-    const existing = existingId ? currentById.get(existingId) : undefined
     const node: GraphNode = {
       id: existing?.id ?? newId(),
       type: "step",

@@ -7,7 +7,9 @@ import { getAiModel } from "@/lib/ai"
 import {
   buildGraph,
   describeGraph,
+  hasBranches,
   MAX_AI_STEPS,
+  SECRET_MASK,
   TRIGGER_ID,
   type GraphChange,
   type NodeCatalog,
@@ -29,19 +31,26 @@ export const nodeCatalog: NodeCatalog = Object.fromEntries(
       kind: def.kind,
       label: def.label,
       description: def.description,
-      fields: def.fields.map(({ key, label, required, input }) => ({
-        key,
-        label,
-        required,
-        input,
-      })),
+      fields: def.fields.map(
+        ({ key, label, required, input, options, secret }) => ({
+          key,
+          label,
+          required,
+          input,
+          options: options?.map((option) => option.value),
+          secret,
+        })
+      ),
       outputs: def.outputs,
+      branches: !!def.branches,
     },
   ])
 )
 
+// The steps the AI can build: every action but Condition and Loop (the short
+// form it writes can't say which output a step hangs off).
 const actionTypes = Object.keys(nodeCatalog).filter(
-  (type) => nodeCatalog[type].kind === "action"
+  (type) => nodeCatalog[type].kind === "action" && !nodeCatalog[type].branches
 )
 
 const fieldsSchema = z
@@ -78,9 +87,11 @@ const stepSchemas = actionTypes.map((type) =>
         field.key,
         field.input === "fields"
           ? fieldsSchema
-          : field.required
-            ? z.string()
-            : z.string().optional(),
+          : field.options?.length
+            ? z.enum(field.options as [string, ...string[]]).optional()
+            : field.required
+              ? z.string()
+              : z.string().optional(),
       ])
     ),
   })
@@ -102,7 +113,13 @@ function stepTypeGuide() {
       const fields = def.fields
         .map(
           (field) =>
-            `${field.key}${field.required ? " (required)" : " (optional)"}`
+            `${field.key}${
+              field.options
+                ? ` (one of ${field.options.join(", ")})`
+                : field.required
+                  ? " (required)"
+                  : " (optional)"
+            }`
         )
         .join(", ")
       const outputs = def.outputs.map((output) => output.key).join(", ")
@@ -123,6 +140,9 @@ Rules:
 - Use extract to read data. When the user wants a list or several values, add "fields" so the result is a table.
 - Use transform to summarize, translate, classify or reformat an earlier output. It cannot see the page.
 - Use agent only for an open-ended goal that can't be written as steps. It is slow and expensive.
+- Use http-request to call an API or fetch a URL as data; it needs no open-url and cannot see the browser's page. An http-request with method POST, PUT or PATCH must have a body: the data to send, usually an earlier step's output such as {{Get prices.extraction}}. Use screenshot only after a page is open. Use wait only when the user asks for a pause.
+- Use slack or discord to post a message and google-sheets to add rows to a spreadsheet; its rows field is almost always the {{…extraction}} of an extract step with fields.
+- Never invent a webhook URL, API key or spreadsheet link. If the request doesn't give one, write a clear placeholder such as "https://hooks.slack.com/services/YOUR/WEBHOOK/URL" and mention it in the note. A field shown as "${SECRET_MASK}" holds a secret you can't see: copy it as it is to keep it.
 - A field can include the output of an earlier step as {{Step title.output}}, for example {{Get prices.extraction}}. The step must run earlier and the output must be one listed for its type. An email body or a transform input almost always needs one.
 - Titles are short, unique, and contain no braces or dots.
 - At most ${MAX_AI_STEPS} steps. Prefer the fewest steps that do the job.
@@ -142,7 +162,10 @@ const text = (value: unknown) => (typeof value === "string" ? value : "")
 function toProposedSteps(steps: BuilderStep[]): ProposedStep[] {
   return steps.map((step) => {
     const def = nodeCatalog[text(step.type)]
-    const textFields = (def?.fields ?? []).filter((field) => !field.input)
+    // Every field but the Extract columns is a string, whatever edits it.
+    const textFields = (def?.fields ?? []).filter(
+      (field) => field.input !== "fields"
+    )
     return {
       id: text(step.id),
       type: text(step.type),
@@ -176,7 +199,16 @@ export type ProposedWorkflow = {
 export async function proposeWorkflow(
   request: string,
   current: WorkflowGraph
-): Promise<ProposedWorkflow | { issues: string[] }> {
+): Promise<ProposedWorkflow | { issues: string[] } | { message: string }> {
+  // The AI would hand the steps back without their Condition and Loop, and
+  // with no way to say which output each one hangs off.
+  if (hasBranches(current, nodeCatalog)) {
+    return {
+      message:
+        "AI can't edit a workflow that has a Condition or a Loop yet. Change those steps by hand.",
+    }
+  }
+
   const model = getAiModel()
   const existing = describeGraph(current, nodeCatalog).steps
   const prompt =
@@ -285,8 +317,26 @@ export async function proposeStepFix({
   screenshot?: string
 }): Promise<FixProposal> {
   const def = nodeCatalog[type]
-  const textFields = def.fields.filter((field) => !field.input)
+  // The AI rewrites text fields only, and never a secret (it can't see one).
+  const textFields = def.fields.filter((field) => !field.input && !field.secret)
   const hasFields = def.fields.some((field) => field.input === "fields")
+  // Secrets (webhook URLs, API keys) are masked in everything the AI reads.
+  const masked = (stepType: string, fieldValues: Record<string, string>) =>
+    Object.fromEntries(
+      Object.entries(fieldValues).map(([key, value]) => [
+        key,
+        value &&
+        nodeCatalog[stepType]?.fields.find((field) => field.key === key)?.secret
+          ? SECRET_MASK
+          : value,
+      ])
+    )
+  values = masked(type, values)
+  resolvedValues = masked(type, resolvedValues)
+  before = before.map((step) => ({
+    ...step,
+    fields: masked(step.type, step.fields),
+  }))
 
   const schema = z.object({
     fixable: z
