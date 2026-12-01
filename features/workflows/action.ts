@@ -35,6 +35,7 @@ import { inputsForRun } from "./lib/run-inputs"
 import { validateWorkflow, type ValidationIssue } from "./lib/validate"
 import { createStarterGraph, type WorkflowGraph } from "./nodes/workflow-graph"
 import { startWorkflowRun } from "./start-run"
+import { removeTriggerSchedule } from "./triggers"
 
 async function requireOrg() {
   const { orgId } = await auth()
@@ -87,6 +88,12 @@ export async function deleteWorkflowAction(workflowId: string) {
         .deleteRoom(workflowId)
         .catch(() => undefined)
     )
+    // Its schedule would keep firing otherwise. (If this fails, the
+    // scheduled task removes the schedule the next time it fires.)
+    const scheduleId = deleted.triggerScheduleId
+    if (scheduleId) {
+      after(() => removeTriggerSchedule(scheduleId).catch(() => undefined))
+    }
   }
 
   // The client navigates home itself once this resolves.

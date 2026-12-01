@@ -4,8 +4,10 @@ import { auth } from "@clerk/nextjs/server"
 
 import {
   getTriggerSettings,
+  saveSchedule,
   turnOffWebhook,
   turnOnWebhook,
+  type SaveScheduleResult,
   type TriggerSettings,
 } from "./triggers"
 
@@ -48,4 +50,16 @@ export async function turnOnWebhookAction(
 export async function turnOffWebhookAction(workflowId: string) {
   const orgId = await requireOrg()
   return found(await turnOffWebhook(orgId, workflowId))
+}
+
+export async function saveScheduleAction(
+  workflowId: string,
+  schedule: { enabled: boolean; cron: string; timezone: string }
+): Promise<SaveScheduleResult> {
+  const orgId = await requireOrg()
+  return saveSchedule(orgId, workflowId, {
+    enabled: schedule.enabled === true,
+    cron: String(schedule.cron ?? ""),
+    timezone: String(schedule.timezone ?? ""),
+  })
 }

@@ -49,7 +49,10 @@ export function deleteWorkflow(orgId: string, id: string) {
   return db
     .delete(workflows)
     .where(and(eq(workflows.orgId, orgId), eq(workflows.id, id)))
-    .returning({ id: workflows.id })
+    .returning({
+      id: workflows.id,
+      triggerScheduleId: workflows.triggerScheduleId,
+    })
 }
 
 export function insertRun(
