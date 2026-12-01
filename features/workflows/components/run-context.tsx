@@ -19,6 +19,7 @@ import {
 } from "@xyflow/react"
 import { toast } from "sonner"
 
+import { showRunLimit } from "@/features/billing/components/limit-toast"
 import {
   cancelRunAction,
   getFinishedRunAction,
@@ -219,9 +220,14 @@ export function RunProvider({
 
           if (!result.ok) {
             setIssues(result.issues)
-            toast.error("Workflow can't run yet", {
-              description: result.issues[0]?.message,
-            })
+            if (result.limit) {
+              // Stopped by the plan or a rate limit, not by the workflow.
+              showRunLimit(result.issues[0]?.message, result.upgrade)
+            } else {
+              toast.error("Workflow can't run yet", {
+                description: result.issues[0]?.message,
+              })
+            }
             return
           }
 

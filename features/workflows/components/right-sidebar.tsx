@@ -52,6 +52,7 @@ import { ResizablePanel } from "@/components/ui/resizable"
 import { Spinner } from "@/components/ui/spinner"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Textarea } from "@/components/ui/textarea"
+import { ProStepBadge } from "@/features/billing/components/pro-badge"
 import {
   clearStepCacheAction,
   deleteWorkflowAction,
@@ -470,6 +471,7 @@ function Palette({ selected }: { selected: StepNodeType | undefined }) {
                   >
                     <NodeIcon type={def.type as NodeType} />
                     {def.label}
+                    <ProStepBadge plan={def.plan} className="ml-auto" />
                   </Button>
                 ))}
             </AccordionContent>
