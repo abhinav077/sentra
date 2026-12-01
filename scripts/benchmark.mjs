@@ -305,7 +305,9 @@ async function cache() {
     node("a", "act", "Travel", {
       instruction: "Click the Travel category in the sidebar",
     }),
-    node("b", "act", "Back", { instruction: "Click the Books link in the breadcrumb" })
+    node("b", "act", "Back", {
+      instruction: "Click the Books link in the breadcrumb",
+    })
   )
   const results = []
   try {
@@ -325,7 +327,9 @@ async function cache() {
   if (first.ok && good.length) {
     console.log("\n", {
       firstRunSeconds: +(first.wallMs / 1000).toFixed(1),
-      cachedMedianSeconds: +(median(good.map((r) => r.wallMs)) / 1000).toFixed(1),
+      cachedMedianSeconds: +(median(good.map((r) => r.wallMs)) / 1000).toFixed(
+        1
+      ),
       fasterPercent: 100 - pct(median(good.map((r) => r.wallMs)), first.wallMs),
       firstRunTokens: first.tokens,
       cachedAvgTokens: Math.round(avg(good.map((r) => r.tokens))),
@@ -366,8 +370,12 @@ async function load(sizes) {
         concurrent: n,
         succeeded: ok.length,
         totalSeconds: +((Date.now() - began) / 1000).toFixed(1),
-        medianSeconds: +(median(results.map((r) => r.wallMs)) / 1000).toFixed(1),
-        slowestSeconds: +(Math.max(...results.map((r) => r.wallMs)) / 1000).toFixed(1),
+        medianSeconds: +(median(results.map((r) => r.wallMs)) / 1000).toFixed(
+          1
+        ),
+        slowestSeconds: +(
+          Math.max(...results.map((r) => r.wallMs)) / 1000
+        ).toFixed(1),
       }
       all.push(row)
       console.log(row)
