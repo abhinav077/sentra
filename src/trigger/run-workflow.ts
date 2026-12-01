@@ -23,8 +23,18 @@ function createStagehand() {
     env: "BROWSERBASE",
     apiKey,
     projectId,
-    model: process.env.STAGEHAND_MODEL ?? "google/gemini-2.5-flash",
+    model: process.env.STAGEHAND_MODEL ?? "google/gemini-3-flash-preview",
     verbose: 1,
+    // Stagehand's default logger (pino) starts a helper thread from a file
+    // that doesn't exist inside the Trigger.dev bundle, crashing the run.
+    // Send its logs to the Trigger.dev run log instead.
+    disablePino: true,
+    logger: (line) => {
+      if (line.level === 0)
+        logger.error(line.message, { category: line.category })
+      else if (line.level === 1)
+        logger.info(line.message, { category: line.category })
+    },
   })
 }
 
