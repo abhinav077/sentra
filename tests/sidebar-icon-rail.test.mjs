@@ -63,7 +63,8 @@ test("failed workflow creation reports an error toast", async () => {
   const workflowNav = await readFile(workflowNavPath, "utf8")
 
   assert.match(dashboardPage, /from "sonner"/)
-  assert.match(dashboardPage, /toast\.info\(/)
+  assert.match(dashboardPage, /createWorkflowAction\(generateSlug\(\)\)/)
+  assert.match(dashboardPage, /toast\.error\(/)
   assert.match(workflowNav, /from "sonner"/)
   assert.match(workflowNav, /toast\.error\(/)
 })

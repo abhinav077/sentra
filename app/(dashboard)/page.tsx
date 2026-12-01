@@ -1,5 +1,6 @@
 "use client"
 
+import { useTransition } from "react"
 import { PlusIcon, WorkflowIcon } from "lucide-react"
 import { toast } from "sonner"
 
@@ -12,11 +13,20 @@ import {
   EmptyMedia,
   EmptyTitle,
 } from "@/components/ui/empty"
+import { Spinner } from "@/components/ui/spinner"
+import { createWorkflowAction } from "@/features/workflows/action"
+import { generateSlug } from "@/features/workflows/lib/generate-slug"
 
 export default function Page() {
+  const [isPending, startTransition] = useTransition()
+
   const handleNewWorkflow = () => {
-    toast.info("New workflow", {
-      description: "Workflow creation is coming soon.",
+    startTransition(async () => {
+      try {
+        await createWorkflowAction(generateSlug())
+      } catch {
+        toast.error("Unable to create workflow")
+      }
     })
   }
 
@@ -39,8 +49,12 @@ export default function Page() {
         </EmptyDescription>
       </EmptyHeader>
       <EmptyContent className="relative z-10 pt-1">
-        <Button className="h-10 px-4 shadow-sm" onClick={handleNewWorkflow}>
-          <PlusIcon />
+        <Button
+          className="h-10 px-4 shadow-sm"
+          onClick={handleNewWorkflow}
+          disabled={isPending}
+        >
+          {isPending ? <Spinner /> : <PlusIcon />}
           New workflow
         </Button>
       </EmptyContent>
