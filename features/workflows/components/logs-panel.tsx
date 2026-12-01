@@ -1,5 +1,7 @@
 "use client"
 
+import { useState } from "react"
+
 import { type ReactFlowState, useStore } from "@xyflow/react"
 import { formatDistanceToNowStrict } from "date-fns"
 import {
@@ -28,6 +30,7 @@ import {
 } from "@/features/workflows/nodes/nodes-registery"
 import { cn } from "@/lib/utils"
 import { type RunSummary, useRun } from "./run-context"
+import { OutputValue } from "./output-value"
 import { RunMediaButton } from "./run-media"
 
 function PanelLabel({ children }: { children: React.ReactNode }) {
@@ -177,10 +180,12 @@ function OutputView({
   runId,
   nodeId,
   step,
+  showRaw,
 }: {
   runId: string
   nodeId: string
   step: StepState | undefined
+  showRaw: boolean
 }) {
   if (!step) {
     return (
@@ -196,9 +201,15 @@ function OutputView({
         {step.error ?? "This step failed."}
       </pre>
     ) : step.status === "success" ? (
-      <pre className="overflow-x-auto rounded-md bg-muted p-3 font-mono text-xs whitespace-pre-wrap">
-        {JSON.stringify(step.output ?? {}, null, 2)}
-      </pre>
+      <div className="text-sm">
+        {showRaw ? (
+          <pre className="overflow-x-auto rounded-md bg-muted p-3 font-mono text-xs whitespace-pre-wrap">
+            {JSON.stringify(step.output ?? {}, null, 2)}
+          </pre>
+        ) : (
+          <OutputValue value={step.output ?? {}} />
+        )}
+      </div>
     ) : (
       <p className="text-sm text-muted-foreground">
         {step.status === "running"
@@ -244,6 +255,18 @@ function OutputView({
   )
 }
 
+// The step whose output to show when none is picked: the failed one, else
+// the one running, else the last one that produced something (Start's output
+// is just a timestamp, so it only counts when nothing else ran).
+function defaultStepId(order: string[], steps: Record<string, StepState>) {
+  const failed = order.find((id) => steps[id]?.status === "failed")
+  if (failed) return failed
+  const running = order.find((id) => steps[id]?.status === "running")
+  if (running) return running
+  const done = order.filter((id) => steps[id]?.status === "success")
+  return done.length > 1 ? done[done.length - 1] : done[0]
+}
+
 function RunSummaryLine({ run }: { run: RunSummary }) {
   const state = run.state
   if (!state) return null
@@ -267,7 +290,18 @@ function RunSummaryLine({ run }: { run: RunSummary }) {
 }
 
 export function LogsPanel() {
-  const { runs, run, selectRun, issues, selectedLogId, selectLog } = useRun()
+  const {
+    runs,
+    run,
+    selectRun,
+    issues,
+    selectedLogId: pickedLogId,
+    selectLog,
+  } = useRun()
+  const [showRaw, setShowRaw] = useState(false)
+  const selectedLogId =
+    pickedLogId ??
+    (run?.state ? defaultStepId(run.state.order, run.state.steps) : undefined)
   const nodeInfo = useStore(selectNodeInfo)
   const infoById: NodeInfo = new Map(
     (JSON.parse(nodeInfo) as [string, keyof typeof nodeRegistry, string][]).map(
@@ -340,12 +374,32 @@ export function LogsPanel() {
       <ResizableHandle />
       <ResizablePanel minSize="12rem" defaultSize="50%">
         <div className="flex h-full min-h-0 flex-col">
-          <PanelLabel>Output</PanelLabel>
+          <div className="flex items-center justify-between pr-3">
+            <PanelLabel>
+              Output
+              {infoById.get(selectedLogId) && (
+                <span className="normal-case">
+                  {" "}
+                  · {infoById.get(selectedLogId)!.title}
+                </span>
+              )}
+            </PanelLabel>
+            {run.state.steps[selectedLogId]?.status === "success" && (
+              <button
+                type="button"
+                onClick={() => setShowRaw((raw) => !raw)}
+                className="pt-1 text-xs text-muted-foreground hover:text-foreground"
+              >
+                {showRaw ? "Readable view" : "Raw JSON"}
+              </button>
+            )}
+          </div>
           <div className="min-h-0 flex-1 overflow-y-auto pb-3">
             <OutputView
               runId={run.id}
               nodeId={selectedLogId}
               step={run.state.steps[selectedLogId]}
+              showRaw={showRaw}
             />
           </div>
         </div>

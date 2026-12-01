@@ -42,3 +42,21 @@ test("estimateCostUsd charges browser time only on Browserbase", () => {
   assert.equal(local, 0.5)
   assert.ok(cloud > local)
 })
+
+test("numberedItems splits AI-style numbered answers into items", async () => {
+  const { numberedItems } =
+    await import("../features/workflows/lib/format-output.ts")
+  assert.deepEqual(
+    numberedItems(
+      "1. It's Only the Himalayas - £45.17, 2. Full Moon - £49.43, 3. See America - £48.87"
+    ),
+    [
+      "It's Only the Himalayas - £45.17",
+      "Full Moon - £49.43",
+      "See America - £48.87",
+    ]
+  )
+  assert.deepEqual(numberedItems("1. First\n2. Second"), ["First", "Second"])
+  assert.equal(numberedItems("Example Domain"), undefined)
+  assert.equal(numberedItems("1. Only one item"), undefined)
+})
