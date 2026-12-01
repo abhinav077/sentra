@@ -8,8 +8,7 @@ import {
   useState,
   useTransition,
 } from "react"
-import { useBroadcastEvent, useEventListener } from "@liveblocks/react/suspense"
-import { useRealtimeRun } from "@trigger.dev/react-hooks"
+import { useRealtimeRunsWithTag } from "@trigger.dev/react-hooks"
 import {
   type Edge,
   type ReactFlowState,
@@ -20,22 +19,31 @@ import { toast } from "sonner"
 
 import { cancelRunAction, runWorkflowAction } from "@/features/workflows/action"
 import {
+  markStopped,
   toGraph,
   type RunState,
   type StepState,
 } from "@/features/workflows/lib/execution"
 import type { ValidationIssue } from "@/features/workflows/lib/validate"
 import type { StepNodeType } from "@/features/workflows/nodes/nodes-registery"
+import type { WorkflowRun, WorkflowRunStatus } from "@/lib/db/schema"
 import type { runWorkflowTask } from "@/src/trigger/run-workflow"
 
-type ActiveRun = { runId: string; publicAccessToken: string }
+// A run as the history list shows it. Finished runs come from the database;
+// recent and live ones from Trigger.dev Realtime.
+export type RunSummary = Pick<
+  WorkflowRun,
+  "id" | "status" | "state" | "error" | "startedAt"
+>
 
 type RunContextValue = {
+  runs: RunSummary[]
+  // The run the canvas and Output show: the one the user picked, otherwise
+  // the newest.
+  run: RunSummary | undefined
+  selectRun: (runId: string) => void
   isStarting: boolean
   isRunning: boolean
-  runState: RunState | undefined
-  runStatus: string | undefined
-  runError: string | undefined
   issues: ValidationIssue[]
   getStep: (nodeId: string) => StepState | undefined
   hasIssue: (nodeId: string) => boolean
@@ -47,15 +55,23 @@ type RunContextValue = {
 
 const RunContext = createContext<RunContextValue | null>(null)
 
-const FINISHED = new Set([
-  "COMPLETED",
-  "CANCELED",
-  "FAILED",
-  "CRASHED",
-  "SYSTEM_FAILURE",
-  "EXPIRED",
-  "TIMED_OUT",
-])
+// Trigger.dev run statuses → ours.
+function toStatus(triggerStatus: string): WorkflowRunStatus {
+  switch (triggerStatus) {
+    case "COMPLETED":
+      return "completed"
+    case "CANCELED":
+      return "stopped"
+    case "FAILED":
+    case "CRASHED":
+    case "SYSTEM_FAILURE":
+    case "EXPIRED":
+    case "TIMED_OUT":
+      return "failed"
+    default:
+      return "running"
+  }
+}
 
 function selectGraphKey(state: ReactFlowState) {
   const nodes = state.nodes as StepNodeType[]
@@ -67,15 +83,21 @@ function selectGraphKey(state: ReactFlowState) {
 
 export function RunProvider({
   workflowId,
+  accessToken,
+  initialRuns,
   children,
 }: {
   workflowId: string
+  // Reads every run tagged with this workflow (minted on the page).
+  accessToken: string
+  initialRuns: RunSummary[]
   children: React.ReactNode
 }) {
   const { getNodes, getEdges } = useReactFlow<StepNodeType, Edge>()
-  const broadcast = useBroadcastEvent()
-  const [active, setActive] = useState<ActiveRun>()
   const [issues, setIssues] = useState<ValidationIssue[]>([])
+  const [pickedRunId, setPickedRunId] = useState<string>()
+  const [selectedLogId, selectLog] = useState<string>()
+  const [isStarting, startTransition] = useTransition()
 
   // Validation errors describe the graph as it was when Run was pressed, so
   // drop them as soon as the user edits values or wiring.
@@ -85,35 +107,53 @@ export function RunProvider({
     setPrevGraphKey(graphKey)
     if (issues.length > 0) setIssues([])
   }
-  const [selectedLogId, selectLog] = useState<string>()
-  const [isStarting, startTransition] = useTransition()
 
-  // Collaborators who start a run share it with the room.
-  useEventListener(({ event }) => {
-    if (event.type === "run-started") {
-      setIssues([])
-      selectLog(undefined)
-      setActive({
-        runId: event.runId,
-        publicAccessToken: event.publicAccessToken,
+  // Every run of this workflow from the last day, live, including ones
+  // started by collaborators. Older runs come from the database.
+  const { runs: liveRuns } = useRealtimeRunsWithTag<typeof runWorkflowTask>(
+    `workflow:${workflowId}`,
+    {
+      accessToken,
+      createdAt: "1d",
+      skipColumns: ["payload", "output"],
+    }
+  )
+
+  const runs = useMemo(() => {
+    const byId = new Map<string, RunSummary>(
+      initialRuns.map((run) => [run.id, run])
+    )
+    for (const live of liveRuns) {
+      const stored = byId.get(live.id)
+      const status = toStatus(live.status)
+      // A finished run's database row is final; prefer it.
+      if (stored && stored.status !== "running") continue
+      let state = live.metadata?.run as RunState | undefined
+      if (state && status === "stopped") state = markStopped(state)
+      byId.set(live.id, {
+        id: live.id,
+        status,
+        state: state ?? stored?.state ?? null,
+        error:
+          status === "failed"
+            ? (live.error?.message ?? live.status.toLowerCase())
+            : null,
+        startedAt: live.createdAt,
       })
     }
-  })
+    return [...byId.values()].sort(
+      (a, b) => +new Date(b.startedAt) - +new Date(a.startedAt)
+    )
+  }, [initialRuns, liveRuns])
 
-  const { run, error } = useRealtimeRun<typeof runWorkflowTask>(active?.runId, {
-    accessToken: active?.publicAccessToken,
-    enabled: !!active,
-    skipColumns: ["payload"],
-  })
+  const run = runs.find((r) => r.id === pickedRunId) ?? runs[0]
+  const runningRun = runs.find((r) => r.status === "running")
+  const isRunning = !!runningRun
 
-  const runState = run?.metadata?.run as RunState | undefined
-  const runStatus = run?.status
-  const isRunning = !!active && (!runStatus || !FINISHED.has(runStatus))
-  const runError =
-    error?.message ??
-    (runStatus && FINISHED.has(runStatus) && runStatus !== "COMPLETED"
-      ? (run?.error?.message ?? runStatus.toLowerCase().replace("_", " "))
-      : undefined)
+  const selectRun = useCallback((runId: string) => {
+    setPickedRunId(runId)
+    selectLog(undefined)
+  }, [])
 
   const start = useCallback(() => {
     startTransition(async () => {
@@ -131,37 +171,33 @@ export function RunProvider({
           return
         }
 
-        const next = {
-          runId: result.runId,
-          publicAccessToken: result.publicAccessToken,
-        }
+        // Follow the newest run (this one, once Realtime delivers it).
         setIssues([])
+        setPickedRunId(undefined)
         selectLog(undefined)
-        setActive(next)
-        broadcast({ type: "run-started", ...next })
       } catch {
         toast.error("Unable to start the workflow")
       }
     })
-  }, [broadcast, getEdges, getNodes, workflowId])
+  }, [getEdges, getNodes, workflowId])
 
   const stop = useCallback(() => {
-    if (!active) return
-    cancelRunAction(active.runId).catch(() =>
+    if (!runningRun) return
+    cancelRunAction(runningRun.id).catch(() =>
       toast.error("Unable to stop the run")
     )
-  }, [active])
+  }, [runningRun])
 
   const value = useMemo<RunContextValue>(() => {
     const issueIds = new Set(issues.map((issue) => issue.nodeId))
     return {
+      runs,
+      run,
+      selectRun,
       isStarting,
       isRunning,
-      runState,
-      runStatus,
-      runError,
       issues,
-      getStep: (nodeId) => runState?.steps[nodeId],
+      getStep: (nodeId) => run?.state?.steps[nodeId],
       hasIssue: (nodeId) => issueIds.has(nodeId),
       selectedLogId,
       selectLog,
@@ -172,9 +208,9 @@ export function RunProvider({
     isRunning,
     isStarting,
     issues,
-    runError,
-    runState,
-    runStatus,
+    run,
+    runs,
+    selectRun,
     selectedLogId,
     start,
     stop,

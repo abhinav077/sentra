@@ -48,7 +48,7 @@ function StepIcon({
       className={cn(
         "relative flex size-7 shrink-0 items-center justify-center rounded-md",
         def.accent,
-        status === "skipped" && "opacity-50"
+        (status === "skipped" || status === "stopped") && "opacity-50"
       )}
     >
       <Icon className={cn("size-4", status === "running" && "animate-spin")} />

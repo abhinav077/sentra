@@ -77,8 +77,7 @@ export async function deleteWorkflowAction(workflowId: string) {
 }
 
 export type RunWorkflowResult =
-  | { ok: true; runId: string; publicAccessToken: string }
-  | { ok: false; issues: ValidationIssue[] }
+  { ok: true; runId: string } | { ok: false; issues: ValidationIssue[] }
 
 // Runs the graph as it currently is on the canvas (which may be a few
 // milliseconds ahead of the debounced copy in the database).
@@ -114,11 +113,7 @@ export async function runWorkflowAction(
     triggeredBy: userId,
   }).catch(() => undefined)
 
-  return {
-    ok: true,
-    runId: handle.id,
-    publicAccessToken: handle.publicAccessToken,
-  }
+  return { ok: true, runId: handle.id }
 }
 
 export async function cancelRunAction(runId: string) {

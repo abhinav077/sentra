@@ -1,13 +1,23 @@
 "use client"
 
 import { type ReactFlowState, useStore } from "@xyflow/react"
-import { CircleAlert, LoaderCircle } from "lucide-react"
+import { formatDistanceToNowStrict } from "date-fns"
+import {
+  ChevronDown,
+  ChevronRight,
+  CircleAlert,
+  CircleCheck,
+  CircleStop,
+  CircleX,
+  LoaderCircle,
+} from "lucide-react"
 
 import {
   ResizableHandle,
   ResizablePanel,
   ResizablePanelGroup,
 } from "@/components/ui/resizable"
+import { formatCost, formatTokens } from "@/features/workflows/lib/costs"
 import {
   formatDuration,
   type StepState,
@@ -17,7 +27,7 @@ import {
   type StepNodeType,
 } from "@/features/workflows/nodes/nodes-registery"
 import { cn } from "@/lib/utils"
-import { useRun } from "./run-context"
+import { type RunSummary, useRun } from "./run-context"
 
 function PanelLabel({ children }: { children: React.ReactNode }) {
   return (
@@ -39,31 +49,89 @@ function selectNodeInfo(state: ReactFlowState) {
   )
 }
 
-function LogRow({
+type NodeInfo = Map<string, { type: keyof typeof nodeRegistry; title: string }>
+
+const RUN_STATUS = {
+  running: { icon: LoaderCircle, className: "animate-spin text-blue-500" },
+  completed: { icon: CircleCheck, className: "text-emerald-500" },
+  failed: { icon: CircleX, className: "text-destructive" },
+  stopped: { icon: CircleStop, className: "text-muted-foreground" },
+} as const
+
+function runDurationMs(run: RunSummary) {
+  return Object.values(run.state?.steps ?? {}).reduce(
+    (sum, step) => sum + (step.durationMs ?? 0),
+    0
+  )
+}
+
+function RunRow({
+  run,
+  selected,
+  onSelect,
+}: {
+  run: RunSummary
+  selected: boolean
+  onSelect: (id: string) => void
+}) {
+  const { icon: Icon, className } = RUN_STATUS[run.status]
+  const Chevron = selected ? ChevronDown : ChevronRight
+  const duration = runDurationMs(run)
+
+  return (
+    <button
+      type="button"
+      onClick={() => onSelect(run.id)}
+      className={cn(
+        "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm transition-colors hover:bg-accent/60",
+        selected && "font-medium"
+      )}
+    >
+      <Chevron className="size-3.5 shrink-0 text-muted-foreground" />
+      <Icon className={cn("size-4 shrink-0", className)} />
+      <span className="truncate">
+        Run{" "}
+        <span className="text-muted-foreground" suppressHydrationWarning>
+          {formatDistanceToNowStrict(new Date(run.startedAt), {
+            addSuffix: true,
+          })}
+        </span>
+      </span>
+      <span className="ml-auto flex shrink-0 items-center gap-3 text-xs text-muted-foreground tabular-nums">
+        {run.state?.costUsd !== undefined && run.state.costUsd > 0 && (
+          <span title="Estimated cost (AI tokens + browser time)">
+            {formatCost(run.state.costUsd)}
+          </span>
+        )}
+        {duration > 0 && formatDuration(duration)}
+      </span>
+    </button>
+  )
+}
+
+function StepRow({
   nodeId,
-  type,
-  title,
+  info,
   step,
   selected,
   onSelect,
 }: {
   nodeId: string
-  type: keyof typeof nodeRegistry | undefined
-  title: string
+  info: { type: keyof typeof nodeRegistry; title: string } | undefined
   step: StepState
   selected: boolean
   onSelect: (id: string) => void
 }) {
-  const def = type ? nodeRegistry[type] : undefined
+  const def = info ? nodeRegistry[info.type] : undefined
   const Icon = step.status === "running" ? LoaderCircle : def?.icon
-  const dimmed = step.status === "pending" || step.status === "skipped"
+  const dimmed = ["pending", "skipped", "stopped"].includes(step.status)
 
   return (
     <button
       type="button"
       onClick={() => onSelect(nodeId)}
       className={cn(
-        "flex w-full items-center gap-2.5 rounded-md px-2 py-1.5 text-left text-sm transition-colors hover:bg-accent/60",
+        "flex w-full items-center gap-2.5 rounded-md py-1.5 pr-2 pl-8 text-left text-sm transition-colors hover:bg-accent/60",
         selected && "bg-accent"
       )}
     >
@@ -89,10 +157,13 @@ function LogRow({
           dimmed && "text-muted-foreground"
         )}
       >
-        {title}
+        {info?.title ?? "Deleted step"}
       </span>
       {step.status === "failed" && (
         <CircleAlert className="size-3.5 shrink-0 text-destructive" />
+      )}
+      {step.status === "stopped" && (
+        <span className="text-xs text-muted-foreground">stopped</span>
       )}
       <span className="ml-auto shrink-0 text-xs text-muted-foreground tabular-nums">
         {step.durationMs !== undefined && formatDuration(step.durationMs)}
@@ -101,7 +172,15 @@ function LogRow({
   )
 }
 
-function OutputView({ step }: { step: StepState | undefined }) {
+function OutputView({
+  runId,
+  nodeId,
+  step,
+}: {
+  runId: string
+  nodeId: string
+  step: StepState | undefined
+}) {
   if (!step) {
     return (
       <p className="px-3 text-sm text-muted-foreground">
@@ -110,53 +189,94 @@ function OutputView({ step }: { step: StepState | undefined }) {
     )
   }
 
-  if (step.status === "failed") {
-    return (
-      <pre className="mx-3 rounded-md bg-destructive/10 p-3 font-mono text-xs whitespace-pre-wrap text-destructive">
+  const body =
+    step.status === "failed" ? (
+      <pre className="rounded-md bg-destructive/10 p-3 font-mono text-xs whitespace-pre-wrap text-destructive">
         {step.error ?? "This step failed."}
       </pre>
-    )
-  }
-
-  if (step.status !== "success") {
-    return (
-      <p className="px-3 text-sm text-muted-foreground">
+    ) : step.status === "success" ? (
+      <pre className="overflow-x-auto rounded-md bg-muted p-3 font-mono text-xs whitespace-pre-wrap">
+        {JSON.stringify(step.output ?? {}, null, 2)}
+      </pre>
+    ) : (
+      <p className="text-sm text-muted-foreground">
         {step.status === "running"
           ? "Running…"
           : step.status === "skipped"
             ? "Skipped because an earlier step failed."
-            : "Waiting to run."}
+            : step.status === "stopped"
+              ? "Stopped before this step finished."
+              : "Waiting to run."}
       </p>
     )
-  }
+
+  const tokens = step.usage
+    ? step.usage.inputTokens + step.usage.outputTokens
+    : 0
 
   return (
-    <pre className="mx-3 overflow-x-auto rounded-md bg-muted p-3 font-mono text-xs whitespace-pre-wrap">
-      {JSON.stringify(step.output ?? {}, null, 2)}
-    </pre>
+    <div className="flex flex-col gap-3 px-3">
+      {body}
+      {tokens > 0 && (
+        <p className="text-xs text-muted-foreground">
+          AI tokens: {formatTokens(step.usage!.inputTokens)} in ·{" "}
+          {formatTokens(step.usage!.outputTokens)} out
+        </p>
+      )}
+      {step.hasScreenshot && (
+        <a
+          href={`/api/runs/${runId}/screenshots/${nodeId}`}
+          target="_blank"
+          rel="noreferrer"
+          title="Open the full-size screenshot"
+        >
+          {/* eslint-disable-next-line @next/next/no-img-element -- served by an auth-checked route */}
+          <img
+            src={`/api/runs/${runId}/screenshots/${nodeId}`}
+            alt="The page after this step"
+            className="w-full rounded-md border"
+            loading="lazy"
+          />
+        </a>
+      )}
+    </div>
+  )
+}
+
+function RunSummaryLine({ run }: { run: RunSummary }) {
+  const state = run.state
+  if (!state) return null
+  const usage = state.usage
+  const parts = [
+    state.browser?.provider === "local" ? "Local Chrome" : "Browserbase",
+    state.browserSeconds ? `${state.browserSeconds}s browser` : undefined,
+    usage && usage.inputTokens + usage.outputTokens > 0
+      ? `${formatTokens(usage.inputTokens + usage.outputTokens)} tokens`
+      : undefined,
+  ].filter(Boolean)
+
+  return (
+    <p className="py-1 pr-2 pl-8 text-xs text-muted-foreground">
+      {parts.join(" · ")}
+    </p>
   )
 }
 
 export function LogsPanel() {
-  const { runState, runError, issues, selectedLogId, selectLog } = useRun()
+  const { runs, run, selectRun, issues, selectedLogId, selectLog } = useRun()
   const nodeInfo = useStore(selectNodeInfo)
-  const infoById = new Map(
+  const infoById: NodeInfo = new Map(
     (JSON.parse(nodeInfo) as [string, keyof typeof nodeRegistry, string][]).map(
       ([id, type, title]) => [id, { type, title }]
     )
   )
 
-  const order = runState?.order ?? []
-  const selectedStep = selectedLogId
-    ? runState?.steps[selectedLogId]
-    : undefined
-
   const logs = (
     <div className="flex h-full min-h-0 flex-col">
-      <PanelLabel>Logs</PanelLabel>
+      <PanelLabel>Runs</PanelLabel>
       <div className="min-h-0 flex-1 overflow-y-auto px-1.5 pb-2">
-        {issues.length > 0 ? (
-          <ul className="flex flex-col gap-1 px-1.5">
+        {issues.length > 0 && (
+          <ul className="flex flex-col gap-1 px-1.5 pb-2">
             {issues.map((issue, index) => (
               <li
                 key={index}
@@ -167,39 +287,46 @@ export function LogsPanel() {
               </li>
             ))}
           </ul>
-        ) : order.length === 0 ? (
-          <p className="px-1.5 text-sm text-muted-foreground">
-            Press Run to execute the workflow. Each step will show up here.
-          </p>
-        ) : (
-          <>
-            {order.map((id) => {
-              const info = infoById.get(id)
-              return (
-                <LogRow
-                  key={id}
-                  nodeId={id}
-                  type={info?.type}
-                  title={info?.title ?? "Deleted node"}
-                  step={runState!.steps[id]}
-                  selected={selectedLogId === id}
-                  onSelect={selectLog}
-                />
-              )
-            })}
-            {runError && (
-              <p className="flex items-start gap-2 px-2 pt-2 text-xs text-destructive">
-                <CircleAlert className="mt-0.5 size-3.5 shrink-0" />
-                Run failed: {runError}
-              </p>
-            )}
-          </>
         )}
+        {runs.length === 0 && issues.length === 0 && (
+          <p className="px-1.5 text-sm text-muted-foreground">
+            Press Run to execute the workflow. Each run will show up here.
+          </p>
+        )}
+        {runs.map((item) => {
+          const selected = item.id === run?.id
+          return (
+            <div key={item.id} className="border-b last:border-b-0">
+              <RunRow run={item} selected={selected} onSelect={selectRun} />
+              {selected && (
+                <div className="pb-1.5">
+                  <RunSummaryLine run={item} />
+                  {item.state?.order.map((id) => (
+                    <StepRow
+                      key={id}
+                      nodeId={id}
+                      info={infoById.get(id)}
+                      step={item.state!.steps[id]}
+                      selected={selectedLogId === id}
+                      onSelect={selectLog}
+                    />
+                  ))}
+                  {item.status === "failed" && item.error && (
+                    <p className="flex items-start gap-2 py-1 pr-2 pl-8 text-xs text-destructive">
+                      <CircleAlert className="mt-0.5 size-3.5 shrink-0" />
+                      Run failed: {item.error}
+                    </p>
+                  )}
+                </div>
+              )}
+            </div>
+          )
+        })}
       </div>
     </div>
   )
 
-  if (!selectedLogId || !runState) {
+  if (!selectedLogId || !run?.state) {
     return logs
   }
 
@@ -211,7 +338,11 @@ export function LogsPanel() {
         <div className="flex h-full min-h-0 flex-col">
           <PanelLabel>Output</PanelLabel>
           <div className="min-h-0 flex-1 overflow-y-auto pb-3">
-            <OutputView step={selectedStep} />
+            <OutputView
+              runId={run.id}
+              nodeId={selectedLogId}
+              step={run.state.steps[selectedLogId]}
+            />
           </div>
         </div>
       </ResizablePanel>

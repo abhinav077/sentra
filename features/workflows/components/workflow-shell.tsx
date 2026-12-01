@@ -9,21 +9,29 @@ import type { WorkflowGraph } from "@/features/workflows/nodes/workflow-graph"
 import { Canvas } from "./canvas"
 import { LogsPanel } from "./logs-panel"
 import { RightSidebar } from "./right-sidebar"
-import { RunProvider } from "./run-context"
+import { RunProvider, type RunSummary } from "./run-context"
 
 type WorkflowShellProps = {
   workflowId: string
+  runsToken: string
+  initialRuns: RunSummary[]
   initialGraph: WorkflowGraph
   saveGraph: (workflowId: string, graph: WorkflowGraph) => Promise<void>
 }
 
 export function WorkflowShell({
   workflowId,
+  runsToken,
+  initialRuns,
   initialGraph,
   saveGraph,
 }: WorkflowShellProps) {
   return (
-    <RunProvider workflowId={workflowId}>
+    <RunProvider
+      workflowId={workflowId}
+      accessToken={runsToken}
+      initialRuns={initialRuns}
+    >
       <div className="flex size-full min-h-0 flex-col">
         <p className="border-b bg-muted px-3 py-2 pl-16 text-xs text-muted-foreground md:hidden">
           The workflow editor works best on a larger screen.

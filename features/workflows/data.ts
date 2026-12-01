@@ -1,7 +1,7 @@
 import { and, desc, eq } from "drizzle-orm"
 
 import { db } from "@/lib/db"
-import { workflowRuns, workflows } from "@/lib/db/schema"
+import { runScreenshots, workflowRuns, workflows } from "@/lib/db/schema"
 import type { WorkflowGraph } from "./nodes/workflow-graph"
 
 export function listWorkflows(orgId: string) {
@@ -66,4 +66,60 @@ export async function getRun(orgId: string, runId: string) {
     .where(and(eq(workflowRuns.orgId, orgId), eq(workflowRuns.id, runId)))
 
   return run
+}
+
+// Runs are capped at 30 minutes, so one still marked running long after that
+// had its worker die before it could save the result.
+const STALE_RUN_MS = 35 * 60 * 1000
+
+// Recent runs for the history list, newest first.
+export async function listRuns(orgId: string, workflowId: string, limit = 25) {
+  const rows = await db
+    .select({
+      id: workflowRuns.id,
+      status: workflowRuns.status,
+      state: workflowRuns.state,
+      error: workflowRuns.error,
+      startedAt: workflowRuns.startedAt,
+    })
+    .from(workflowRuns)
+    .where(
+      and(
+        eq(workflowRuns.orgId, orgId),
+        eq(workflowRuns.workflowId, workflowId)
+      )
+    )
+    .orderBy(desc(workflowRuns.startedAt))
+    .limit(limit)
+
+  const now = Date.now()
+  return rows.map((row) =>
+    row.status === "running" && now - row.startedAt.getTime() > STALE_RUN_MS
+      ? {
+          ...row,
+          status: "failed" as const,
+          error: row.error ?? "The run did not finish",
+        }
+      : row
+  )
+}
+
+export async function getRunScreenshot(
+  orgId: string,
+  runId: string,
+  nodeId: string
+) {
+  const [row] = await db
+    .select({ image: runScreenshots.image })
+    .from(runScreenshots)
+    .innerJoin(workflowRuns, eq(workflowRuns.id, runScreenshots.runId))
+    .where(
+      and(
+        eq(workflowRuns.orgId, orgId),
+        eq(runScreenshots.runId, runId),
+        eq(runScreenshots.nodeId, nodeId)
+      )
+    )
+
+  return row
 }

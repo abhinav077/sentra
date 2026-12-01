@@ -520,7 +520,7 @@ function RunButton() {
 
   if (isRunning) {
     return (
-      <Button size="sm" variant="secondary" onClick={stop}>
+      <Button size="sm" variant="destructive" onClick={stop}>
         <Square fill="currentColor" />
         Stop
       </Button>
