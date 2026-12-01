@@ -35,7 +35,9 @@ export default function RootLayout({
       <body>
         <ClerkProvider
           appearance={{ theme: shadcn }}
-          taskUrls={{ "choose-organization": "/choose-organization" }}
+          taskUrls={{
+            "choose-organization": "/session-tasks/choose-organization",
+          }}
         >
           <ThemeProvider>
             <TooltipProvider>

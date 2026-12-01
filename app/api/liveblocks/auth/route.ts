@@ -1,4 +1,4 @@
-import { auth } from "@clerk/nextjs/server"
+import { auth, currentUser } from "@clerk/nextjs/server"
 import { getLiveblocks } from "@/lib/liveblocks"
 
 export async function POST() {
@@ -8,6 +8,13 @@ export async function POST() {
     return new Response("Unauthorized", { status: 401 })
   }
 
+  const user = await currentUser()
+  const name =
+    user?.fullName ??
+    user?.username ??
+    user?.primaryEmailAddress?.emailAddress ??
+    userId
+
   const liveblocks = getLiveblocks()
   const { body, status } = await liveblocks.identifyUser(
     {
@@ -16,7 +23,7 @@ export async function POST() {
       organizationId: orgId,
     },
     {
-      userInfo: { name: userId },
+      userInfo: { name, avatar: user?.imageUrl },
     }
   )
 
