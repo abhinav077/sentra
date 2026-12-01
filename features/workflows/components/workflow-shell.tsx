@@ -7,7 +7,9 @@ import {
 } from "@/components/ui/resizable"
 import type { WorkflowGraph } from "@/features/workflows/nodes/workflow-graph"
 import { Canvas } from "./canvas"
+import { LogsPanel } from "./logs-panel"
 import { RightSidebar } from "./right-sidebar"
+import { RunProvider } from "./run-context"
 
 type WorkflowShellProps = {
   workflowId: string
@@ -21,28 +23,28 @@ export function WorkflowShell({
   saveGraph,
 }: WorkflowShellProps) {
   return (
-    <ResizablePanelGroup
-      orientation="horizontal"
-      className="size-full"
-      data-workflow-id={workflowId}
-    >
-      <ResizablePanel minSize="30rem">
-        <ResizablePanelGroup orientation="vertical">
-          <Canvas
-            initialGraph={initialGraph}
-            saveGraph={saveGraph}
-            workflowId={workflowId}
-          />
-          <ResizableHandle />
-          <ResizablePanel defaultSize="8rem" minSize="6rem">
-            Logs
-          </ResizablePanel>
-        </ResizablePanelGroup>
-      </ResizablePanel>
-      <ResizableHandle />
-      <ResizablePanel defaultSize="16rem" minSize="14rem" maxSize="36rem">
-        <RightSidebar />
-      </ResizablePanel>
-    </ResizablePanelGroup>
+    <RunProvider workflowId={workflowId}>
+      <ResizablePanelGroup
+        orientation="horizontal"
+        className="size-full"
+        data-workflow-id={workflowId}
+      >
+        <ResizablePanel minSize="30rem">
+          <ResizablePanelGroup orientation="vertical">
+            <Canvas
+              initialGraph={initialGraph}
+              saveGraph={saveGraph}
+              workflowId={workflowId}
+            />
+            <ResizableHandle />
+            <ResizablePanel defaultSize="12rem" minSize="6rem">
+              <LogsPanel />
+            </ResizablePanel>
+          </ResizablePanelGroup>
+        </ResizablePanel>
+        <ResizableHandle />
+        <RightSidebar workflowId={workflowId} />
+      </ResizablePanelGroup>
+    </RunProvider>
   )
 }

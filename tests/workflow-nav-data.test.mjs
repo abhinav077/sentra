@@ -15,6 +15,10 @@ const rightSidebarPath = new URL(
   "../features/workflows/components/right-sidebar.tsx",
   import.meta.url
 )
+const runContextPath = new URL(
+  "../features/workflows/components/run-context.tsx",
+  import.meta.url
+)
 const canvasPath = new URL(
   "../features/workflows/components/canvas.tsx",
   import.meta.url
@@ -65,14 +69,14 @@ test("workflow nav links database workflows and marks the current one active", a
 })
 
 test("workflow page renders the rem-sized editor shell", async () => {
-  const [workflowShell, workflowPage, rightSidebar, canvas] = await Promise.all(
-    [
+  const [workflowShell, workflowPage, rightSidebar, canvas, runContext] =
+    await Promise.all([
       readFile(workflowShellPath, "utf8"),
       readFile(workflowPagePath, "utf8"),
       readFile(rightSidebarPath, "utf8"),
       readFile(canvasPath, "utf8"),
-    ]
-  )
+      readFile(runContextPath, "utf8"),
+    ])
 
   assert.match(workflowShell, /"use client"/)
   assert.match(workflowShell, /from "@\/components\/ui\/resizable"/)
@@ -80,19 +84,21 @@ test("workflow page renders the rem-sized editor shell", async () => {
   assert.match(workflowShell, /className="size-full"/)
   assert.match(workflowShell, /minSize="30rem"/)
   assert.match(workflowShell, /orientation="vertical"/)
-  assert.match(workflowShell, /defaultSize="8rem"/)
+  assert.match(workflowShell, /defaultSize="12rem"/)
   assert.match(workflowShell, /minSize="6rem"/)
-  assert.match(workflowShell, /defaultSize="16rem"/)
-  assert.match(workflowShell, /minSize="14rem"/)
-  assert.match(workflowShell, /maxSize="36rem"/)
+  assert.match(rightSidebar, /defaultSize="16rem"/)
+  assert.match(rightSidebar, /minSize="14rem"/)
+  assert.match(rightSidebar, /maxSize="36rem"/)
   assert.match(workflowShell, /import \{ Canvas \} from "\.\/canvas"/)
   assert.match(workflowShell, /<Canvas\s+initialGraph=\{initialGraph\}/)
-  assert.match(workflowShell, /Logs/)
-  assert.match(workflowShell, /<RightSidebar \/>/)
+  assert.match(workflowShell, /<LogsPanel \/>/)
+  assert.match(workflowShell, /<RunProvider workflowId=\{workflowId\}>/)
+  assert.match(workflowShell, /<RightSidebar workflowId=\{workflowId\} \/>/)
   assert.match(rightSidebar, /^"use client"/)
-  assert.match(rightSidebar, /useRealtimeRun/)
-  assert.match(rightSidebar, /runWorkflowAction/)
-  assert.match(rightSidebar, /status/)
+  assert.match(rightSidebar, /useRun\(\)/)
+  assert.match(runContext, /useRealtimeRun/)
+  assert.match(runContext, /runWorkflowAction/)
+  assert.match(runContext, /status/)
   assert.match(canvas, /minSize="18rem"/)
   assert.match(canvas, /initialGraph: WorkflowGraph/)
   assert.match(

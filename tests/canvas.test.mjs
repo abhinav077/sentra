@@ -42,10 +42,7 @@ test("canvas loads the layout-dependent React Flow surface only in the browser",
   assert.match(canvasFlow, /onNodesChange=\{onNodesChange\}/)
   assert.match(canvasFlow, /onEdgesChange=\{onEdgesChange\}/)
   assert.match(canvasFlow, /onConnect=\{onConnect\}/)
-  assert.match(
-    canvasFlow,
-    /addEdge\(\{ \.\.\.connection, type: "avoiding" \},\s+edgesSnapshot\)/
-  )
+  assert.match(canvasFlow, /useLiveblocksFlow<StepNodeType, Edge>/)
   assert.match(
     canvasFlow,
     /connectionLineType=\{ConnectionLineType\.SmoothStep\}/

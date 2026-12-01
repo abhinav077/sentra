@@ -1,6 +1,6 @@
 "use client"
 
-import { useState } from "react"
+import { useMemo, useRef, useState, useTransition } from "react"
 import {
   type Edge,
   type ReactFlowState,
@@ -8,7 +8,8 @@ import {
   useStore,
   useStoreApi,
 } from "@xyflow/react"
-import { MoreHorizontal, Play, Trash2 } from "lucide-react"
+import { MoreHorizontal, Play, Square, Trash2 } from "lucide-react"
+import { useRouter } from "next/navigation"
 import { toast } from "sonner"
 
 import {
@@ -17,6 +18,16 @@ import {
   AccordionItem,
   AccordionTrigger,
 } from "@/components/ui/accordion"
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog"
 import { Button } from "@/components/ui/button"
 import {
   DropdownMenu,
@@ -27,8 +38,16 @@ import {
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { ResizablePanel } from "@/components/ui/resizable"
+import { Spinner } from "@/components/ui/spinner"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { Textarea } from "@/components/ui/textarea"
+import { deleteWorkflowAction } from "@/features/workflows/action"
+import {
+  createReference,
+  getAncestors,
+} from "@/features/workflows/lib/execution"
 import { cn } from "@/lib/utils"
+import { useRun } from "./run-context"
 
 import {
   nodeRegistry,
@@ -90,30 +109,76 @@ function Section({
 // Editor tab — edits the fields of the selected node.
 // ---------------------------------------------------------------------------
 
+type FieldElement = HTMLInputElement | HTMLTextAreaElement
+
 // A single editor field for a node property.
 function FieldInput({
   field,
   value,
   onChange,
+  onFocus,
 }: {
   field: NodeField
   value: string
   onChange: (value: string) => void
+  onFocus: (element: FieldElement) => void
 }) {
-  // TODO: support a multiline field variant (textarea).
-  return (
-    <Input
-      id={field.key}
-      value={value}
-      placeholder={field.placeholder}
-      onChange={(e) => onChange(e.target.value)}
-    />
+  const props = {
+    id: field.key,
+    value,
+    placeholder: field.placeholder,
+    onChange: (e: React.ChangeEvent<FieldElement>) => onChange(e.target.value),
+    onFocus: (e: React.FocusEvent<FieldElement>) => onFocus(e.target),
+    onSelect: (e: React.SyntheticEvent<FieldElement>) =>
+      onFocus(e.currentTarget),
+  }
+
+  return field.multiline ? (
+    <Textarea {...props} className="min-h-24 text-sm" />
+  ) : (
+    <Input {...props} />
   )
+}
+
+type Connection = {
+  nodeId: string
+  type: NodeType
+  title: string
+  key: string
+  label: string
+}
+
+// The outputs of every node upstream of nodeId, which its fields can reference.
+// Serialized so the sidebar only re-renders when the list actually changes,
+// not on every node drag.
+function useConnections(nodeId: string | undefined): Connection[] {
+  const serialized = useStore((state: ReactFlowState) => {
+    if (!nodeId) return "[]"
+    const nodes = state.nodes as StepNodeType[]
+    const graph = { nodes, edges: state.edges }
+    const ancestorIds = new Set(getAncestors(graph, nodeId))
+    const connections: Connection[] = nodes
+      .filter((node) => ancestorIds.has(node.id))
+      .flatMap((node) =>
+        (nodeRegistry[node.data.type]?.outputs ?? []).map((output) => ({
+          nodeId: node.id,
+          type: node.data.type,
+          title: node.data.title,
+          key: output.key,
+          label: output.label,
+        }))
+      )
+    return JSON.stringify(connections)
+  })
+  return useMemo(() => JSON.parse(serialized) as Connection[], [serialized])
 }
 
 // The Editor tab: one input per field on the selected node, or an empty state.
 function Inspector({ node }: { node: StepNodeType | undefined }) {
   const { updateNodeData } = useReactFlow<StepNodeType, Edge>()
+  const connections = useConnections(node?.id)
+  // The field (and caret position) a clicked connection is inserted into.
+  const lastFocus = useRef<{ key: string; start: number; end: number }>(null)
 
   if (!node) {
     return (
@@ -126,6 +191,37 @@ function Inspector({ node }: { node: StepNodeType | undefined }) {
   const { type, title, values } = node.data
   const def: NodeDefinition = nodeRegistry[type]
 
+  const setValue = (key: string, value: string) =>
+    // Merge into the latest values so concurrent edits to other fields (e.g.
+    // from a collaborator) aren't overwritten.
+    updateNodeData(node.id, (current) => ({
+      values: { ...current.data.values, [key]: value },
+    }))
+
+  const insertReference = (connection: Connection) => {
+    const reference = createReference(connection.title, connection.key)
+    const target =
+      def.fields.find((field) => field.key === lastFocus.current?.key) ??
+      def.fields.find((field) => field.multiline) ??
+      def.fields[0]
+    if (!target) return
+
+    const current = values[target.key] ?? ""
+    const focus =
+      lastFocus.current?.key === target.key ? lastFocus.current : undefined
+    const start = focus ? Math.min(focus.start, current.length) : current.length
+    const end = focus ? Math.min(focus.end, current.length) : current.length
+    setValue(
+      target.key,
+      current.slice(0, start) + reference + current.slice(end)
+    )
+    lastFocus.current = {
+      key: target.key,
+      start: start + reference.length,
+      end: start + reference.length,
+    }
+  }
+
   return (
     <Section title={title} icon={<NodeIcon type={type} />}>
       <div className="flex flex-col gap-3 p-3">
@@ -136,20 +232,54 @@ function Inspector({ node }: { node: StepNodeType | undefined }) {
             <div key={field.key} className="flex flex-col gap-1.5">
               <Label htmlFor={field.key} className="text-xs">
                 {field.label}
+                {field.required && (
+                  <span className="text-destructive" aria-hidden>
+                    *
+                  </span>
+                )}
               </Label>
               <FieldInput
                 field={field}
                 value={values[field.key] ?? ""}
-                onChange={(value) =>
-                  // Merge into the latest values so concurrent edits to other
-                  // fields (e.g. from a collaborator) aren't overwritten.
-                  updateNodeData(node.id, (current) => ({
-                    values: { ...current.data.values, [field.key]: value },
-                  }))
-                }
+                onChange={(value) => setValue(field.key, value)}
+                onFocus={(element) => {
+                  lastFocus.current = {
+                    key: field.key,
+                    start: element.selectionStart ?? element.value.length,
+                    end: element.selectionEnd ?? element.value.length,
+                  }
+                }}
               />
             </div>
           ))
+        )}
+
+        {def.fields.length > 0 && connections.length > 0 && (
+          <div className="mt-1 flex flex-col gap-2 border-t border-dashed border-border pt-3">
+            <div>
+              <p className="text-xs font-medium">Connections</p>
+              <p className="text-xs text-muted-foreground">
+                Click to insert an upstream value into a field.
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {connections.map((connection) => (
+                <Button
+                  key={`${connection.nodeId}:${connection.key}`}
+                  variant="outline"
+                  size="sm"
+                  className="h-7 max-w-full gap-1.5 px-1.5 text-xs font-normal"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => insertReference(connection)}
+                >
+                  <NodeIcon type={connection.type} className="size-4" />
+                  <span className="truncate">
+                    {connection.title} · {connection.label}
+                  </span>
+                </Button>
+              ))}
+            </div>
+          </div>
         )}
       </div>
     </Section>
@@ -295,41 +425,86 @@ function Palette() {
 // ---------------------------------------------------------------------------
 
 // The "..." menu for workflow-level actions.
-function ActionsMenu() {
+function ActionsMenu({ workflowId }: { workflowId: string }) {
+  const [confirmOpen, setConfirmOpen] = useState(false)
+  const [isDeleting, startTransition] = useTransition()
+  const router = useRouter()
+
+  const handleDelete = () => {
+    startTransition(async () => {
+      try {
+        await deleteWorkflowAction(workflowId)
+        router.replace("/")
+      } catch {
+        toast.error("Unable to delete workflow")
+      }
+    })
+  }
+
   return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <Button size="icon" variant="ghost">
-          <MoreHorizontal />
-        </Button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="start" className="min-w-48">
-        <DropdownMenuItem
-          variant="destructive"
-          className="text-xs [&_svg:not([class*='size-'])]:size-3.5"
-          onSelect={() => {
-            // TODO: delete the workflow, then navigate away.
-          }}
-        >
-          <Trash2 />
-          Delete workflow
-        </DropdownMenuItem>
-      </DropdownMenuContent>
-    </DropdownMenu>
+    <>
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button size="icon" variant="ghost" aria-label="Workflow actions">
+            <MoreHorizontal />
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="start" className="min-w-48">
+          <DropdownMenuItem
+            variant="destructive"
+            className="text-xs [&_svg:not([class*='size-'])]:size-3.5"
+            onSelect={() => setConfirmOpen(true)}
+          >
+            <Trash2 />
+            Delete workflow
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+      <AlertDialog open={confirmOpen} onOpenChange={setConfirmOpen}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete this workflow?</AlertDialogTitle>
+            <AlertDialogDescription>
+              The workflow and its canvas will be removed for everyone in your
+              organization. This can&apos;t be undone.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={isDeleting}>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              variant="destructive"
+              disabled={isDeleting}
+              onClick={(e) => {
+                e.preventDefault()
+                handleDelete()
+              }}
+            >
+              {isDeleting && <Spinner />}
+              Delete
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </>
   )
 }
 
-// Kicks off a run of the current workflow.
+// Kicks off a run of the current workflow, or stops the one in progress.
 function RunButton() {
+  const { isStarting, isRunning, start, stop } = useRun()
+
+  if (isRunning) {
+    return (
+      <Button size="sm" variant="secondary" onClick={stop}>
+        <Square fill="currentColor" />
+        Stop
+      </Button>
+    )
+  }
+
   return (
-    <Button
-      size="sm"
-      variant="secondary"
-      onClick={() => {
-        // TODO: validate the graph and run the workflow (toggle to Stop while running).
-      }}
-    >
-      <Play fill="primary" />
+    <Button size="sm" variant="secondary" disabled={isStarting} onClick={start}>
+      {isStarting ? <Spinner /> : <Play fill="currentColor" />}
       Run
     </Button>
   )
@@ -347,7 +522,7 @@ function selectSelectedNode(state: ReactFlowState) {
   return selected.length === 1 ? (selected[0] as StepNodeType) : undefined
 }
 
-export function RightSidebar() {
+export function RightSidebar({ workflowId }: { workflowId: string }) {
   const [tab, setTab] = useState("toolbar")
 
   const selected = useStore(selectSelectedNode)
@@ -370,7 +545,7 @@ export function RightSidebar() {
     >
       <Tabs value={tab} onValueChange={setTab} className="size-full gap-0">
         <div className="flex items-center justify-between border-b border-border p-2">
-          <ActionsMenu />
+          <ActionsMenu workflowId={workflowId} />
           <RunButton />
         </div>
         <TabsList className="m-2 w-fit bg-background">
