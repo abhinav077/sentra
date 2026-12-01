@@ -21,11 +21,17 @@ import {
   updateWorkflowGraph,
 } from "./data"
 import type { GraphChange } from "./lib/ai-workflow"
-import { getAncestors, resolveTemplate, type RunInputs } from "./lib/execution"
+import {
+  findTrigger,
+  getAncestors,
+  resolveTemplate,
+  type RunInputs,
+} from "./lib/execution"
 import {
   EXTRACT_FIELD_TYPE_LABELS,
   parseExtractFields,
 } from "./lib/extract-fields"
+import { inputsForRun } from "./lib/run-inputs"
 import { validateWorkflow, type ValidationIssue } from "./lib/validate"
 import { createStarterGraph, type WorkflowGraph } from "./nodes/workflow-graph"
 import { startWorkflowRun } from "./start-run"
@@ -121,6 +127,15 @@ export async function runWorkflowAction(
     return { ok: false, issues }
   }
 
+  // Only the inputs the Start step defines, with defaults filled in.
+  const resolved = inputsForRun(graph, inputs)
+  if (!resolved.ok) {
+    return {
+      ok: false,
+      issues: [{ nodeId: findTrigger(graph)?.id, message: resolved.message }],
+    }
+  }
+
   await updateWorkflowGraph(orgId, workflowId, graph)
 
   const started = await startWorkflowRun({
@@ -129,7 +144,7 @@ export async function runWorkflowAction(
     graph,
     trigger: "manual",
     triggeredBy: userId,
-    inputs,
+    inputs: resolved.inputs,
   })
   if (!started.ok) {
     return { ok: false, issues: [{ message: started.message }], limit: true }
@@ -166,8 +181,8 @@ export async function getFinishedRunAction(runId: string) {
   const run = await getRun(orgId, runId)
   if (!run || run.status === "running") return null
 
-  const { id, status, state, error, startedAt } = run
-  return { id, status, state, error, startedAt }
+  const { id, status, state, error, startedAt, trigger } = run
+  return { id, status, state, error, startedAt, trigger }
 }
 
 // Why an AI request failed, in words for a toast.

@@ -86,6 +86,7 @@ export async function listRuns(orgId: string, workflowId: string, limit = 25) {
       state: workflowRuns.state,
       error: workflowRuns.error,
       startedAt: workflowRuns.startedAt,
+      trigger: workflowRuns.trigger,
     })
     .from(workflowRuns)
     .where(
