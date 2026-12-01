@@ -23,6 +23,9 @@ type QuickAddRequest = {
   // Where to show the menu, relative to the canvas container.
   anchor: { x: number; y: number }
   connectFrom: string
+  // The output to connect from, when the step has several (a Condition's
+  // "true"/"false", a Loop's "each"/"done").
+  sourceHandle?: string
   // Flow-space position for the new node (e.g. where a line was dropped).
   position?: { x: number; y: number }
 }
@@ -57,6 +60,7 @@ export function QuickAddProvider({
     if (!request) return
     addNode(type, {
       connectFrom: request.connectFrom,
+      sourceHandle: request.sourceHandle,
       position: request.position,
     })
     setRequest(undefined)

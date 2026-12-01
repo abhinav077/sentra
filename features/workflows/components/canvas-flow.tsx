@@ -196,7 +196,7 @@ function Flow({ workflowId, initialGraph, saveGraph }: CanvasFlowProps) {
         return "These steps are already connected."
       }
       if (wouldCreateCycle(toGraph(getNodes(), currentEdges), source, target)) {
-        return "That connection would create a loop."
+        return "That connection would make the steps go round in a circle. To repeat steps, use a Loop step."
       }
       return undefined
     },
@@ -223,6 +223,9 @@ function Flow({ workflowId, initialGraph, saveGraph }: CanvasFlowProps) {
         "changedTouches" in event ? event.changedTouches[0] : event
       const element = document.elementFromPoint(clientX, clientY)
       const source = state.fromNode.id
+      // The output the line was dragged from: a Condition and a Loop have
+      // two, every other step has one without an ID.
+      const sourceHandle = state.fromHandle.id ?? null
 
       const nodeElement = element?.closest(".react-flow__node")
       const target = nodeElement?.getAttribute("data-id")
@@ -233,7 +236,7 @@ function Flow({ workflowId, initialGraph, saveGraph }: CanvasFlowProps) {
           toast.error(problem)
           return
         }
-        onConnect({ source, target, sourceHandle: null, targetHandle: null })
+        onConnect({ source, target, sourceHandle, targetHandle: null })
         return
       }
 
@@ -244,6 +247,7 @@ function Flow({ workflowId, initialGraph, saveGraph }: CanvasFlowProps) {
       openQuickAdd({
         anchor: { x: clientX - origin.left, y: clientY - origin.top },
         connectFrom: source,
+        sourceHandle: sourceHandle ?? undefined,
         position: { x: flow.x, y: flow.y - NODE_SIZE.height / 2 },
       })
     },
