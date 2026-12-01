@@ -38,8 +38,16 @@ pnpm-debug.log*
 # local planning, roadmap and learning documents
 /docs/
 
-# local Claude Code settings
+# AI tooling: assistant settings, skills and agent instructions stay local
 /.claude/
+/.agents/
+/.cursor/
+skills-lock.json
+AGENTS.md
+CLAUDE.md
+
+# Neon CLI project link
+/.neon
 
 # typescript
 *.tsbuildinfo
