@@ -6,6 +6,7 @@ import { type ReactFlowState, useStore } from "@xyflow/react"
 import { formatDistanceToNowStrict } from "date-fns"
 import {
   ChevronDown,
+  ChevronLeft,
   ChevronRight,
   CircleAlert,
   CircleCheck,
@@ -23,6 +24,8 @@ import {
 import { formatCost, formatTokens } from "@/features/workflows/lib/costs"
 import {
   formatDuration,
+  stepAtPass,
+  type RunState,
   type StepState,
 } from "@/features/workflows/lib/execution"
 import {
@@ -69,10 +72,77 @@ const RUN_STATUS = {
   stopped: { icon: CircleStop, className: "text-muted-foreground" },
 } as const
 
+// A Loop step's time already includes the steps it repeats.
 function runDurationMs(run: RunSummary) {
   return Object.values(run.state?.steps ?? {}).reduce(
-    (sum, step) => sum + (step.durationMs ?? 0),
+    (sum, step) => sum + (step.loop ? 0 : (step.durationMs ?? 0)),
     0
+  )
+}
+
+// How many passes of a loop have started, and how many there are in all.
+function loopPasses(state: RunState, loopId: string) {
+  const loop = state.steps[loopId]
+  const started = Math.max(
+    loop?.progress?.pass ?? 0,
+    ...Object.values(state.steps)
+      .filter((step) => step.loop === loopId)
+      .map((step) => step.passes?.length ?? 0)
+  )
+  return { started, total: Math.max(loop?.items?.length ?? 0, started) }
+}
+
+// Under a Loop step: which pass the rows of its steps show. Without a choice
+// they show the latest one.
+function PassPicker({
+  loop,
+  started,
+  total,
+  picked,
+  onPick,
+}: {
+  loop: StepState
+  started: number
+  total: number
+  picked: number | undefined
+  onPick: (pass: number | undefined) => void
+}) {
+  const current = Math.min(picked ?? started - 1, started - 1)
+  const label = loop.items?.[current]
+  const button =
+    "flex size-5 items-center justify-center rounded hover:bg-accent disabled:opacity-30 disabled:hover:bg-transparent"
+  // The latest pass isn't pinned, so a running loop keeps moving on.
+  const go = (pass: number) => onPick(pass >= started - 1 ? undefined : pass)
+
+  return (
+    <div className="flex items-center gap-1 py-1 pr-2 pl-12 text-xs text-muted-foreground">
+      <button
+        type="button"
+        aria-label="Earlier pass"
+        className={button}
+        disabled={current <= 0}
+        onClick={() => go(current - 1)}
+      >
+        <ChevronLeft className="size-3.5" />
+      </button>
+      <span className="shrink-0 tabular-nums">
+        Pass {current + 1} of {total}
+      </span>
+      <button
+        type="button"
+        aria-label="Later pass"
+        className={button}
+        disabled={current >= started - 1}
+        onClick={() => go(current + 1)}
+      >
+        <ChevronRight className="size-3.5" />
+      </button>
+      {label && (
+        <span className="truncate pl-1" title={label}>
+          {label}
+        </span>
+      )}
+    </div>
   )
 }
 
@@ -143,6 +213,8 @@ function StepRow({
       onClick={() => onSelect(nodeId)}
       className={cn(
         "flex w-full items-center gap-2.5 rounded-md py-1.5 pr-2 pl-8 text-left text-sm transition-colors hover:bg-accent/60",
+        // The steps a loop repeats sit one level in, under their Loop step.
+        step.loop && "pl-12",
         selected && "bg-accent"
       )}
     >
@@ -177,6 +249,7 @@ function StepRow({
         <span className="text-xs text-muted-foreground">stopped</span>
       )}
       <StepBadges step={step} />
+      <FlowBadge type={info?.type} step={step} />
       <span className="ml-auto shrink-0 text-xs text-muted-foreground tabular-nums">
         {step.durationMs !== undefined && formatDuration(step.durationMs)}
       </span>
@@ -231,6 +304,42 @@ function StepBadges({ step }: { step: StepState }) {
   )
 }
 
+// After a Condition's name: the way it went. After a Loop's: the pass it is
+// on, or how many items it went through.
+function FlowBadge({
+  type,
+  step,
+}: {
+  type: string | undefined
+  step: StepState
+}) {
+  let label: string | undefined
+  if (type === "condition" && step.status === "success") {
+    label = step.output?.result ? "True" : "False"
+  } else if (type === "loop" && step.progress && step.status !== "success") {
+    label = `Pass ${step.progress.pass} of ${step.progress.total}`
+  } else if (type === "loop" && step.status === "success") {
+    const count = step.items?.length ?? 0
+    label = `${count} item${count === 1 ? "" : "s"}`
+  }
+  if (!label) return null
+  return (
+    <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[0.6875rem] leading-none font-medium text-muted-foreground">
+      {label}
+    </span>
+  )
+}
+
+function skippedText(step: StepState) {
+  if (step.skipReason === "branch") {
+    return "Skipped: the condition before it went the other way."
+  }
+  if (step.skipReason === "no-items") {
+    return "Skipped: the loop had no items to go through."
+  }
+  return "Skipped because an earlier step failed."
+}
+
 function OutputView({
   runId,
   nodeId,
@@ -273,9 +382,11 @@ function OutputView({
         {step.status === "running"
           ? step.retries?.length
             ? `Trying again (attempt ${step.retries.length + 1})…`
-            : "Running…"
+            : step.progress
+              ? `On item ${step.progress.pass} of ${step.progress.total}…`
+              : "Running…"
           : step.status === "skipped"
-            ? "Skipped because an earlier step failed."
+            ? skippedText(step)
             : step.status === "stopped"
               ? "Stopped before this step finished."
               : "Waiting to run."}
@@ -289,6 +400,12 @@ function OutputView({
   return (
     <div className="flex flex-col gap-3 px-3">
       {body}
+      {step.truncated && step.status === "success" && (
+        <p className="text-xs text-muted-foreground">
+          This output was too long to keep whole, so the end is cut off here.
+          The steps after it received all of it.
+        </p>
+      )}
       {step.status === "failed" && canFix && (
         <FixWithAi key={`${runId}:${nodeId}`} runId={runId} nodeId={nodeId} />
       )}
@@ -372,11 +489,13 @@ function TableActions({ rows, title }: { rows: TableRow[]; title: string }) {
 
 // The step whose output to show when none is picked: the failed one, else
 // the one running, else the last one that produced something (Start's output
-// is just a timestamp, so it only counts when nothing else ran).
+// is just a timestamp, so it only counts when nothing else ran). When a step
+// inside a loop fails or runs, its Loop step does too; the step inside (later
+// in the order) is the one to show.
 function defaultStepId(order: string[], steps: Record<string, StepState>) {
-  const failed = order.find((id) => steps[id]?.status === "failed")
+  const failed = order.findLast((id) => steps[id]?.status === "failed")
   if (failed) return failed
-  const running = order.find((id) => steps[id]?.status === "running")
+  const running = order.findLast((id) => steps[id]?.status === "running")
   if (running) return running
   const done = order.filter((id) => steps[id]?.status === "success")
   return done.length > 1 ? done[done.length - 1] : done[0]
@@ -414,6 +533,11 @@ export function LogsPanel() {
     selectLog,
   } = useRun()
   const [showRaw, setShowRaw] = useState(false)
+  // The pass picked under each loop, by "<run>:<loop step>". Loops without
+  // an entry show their latest pass.
+  const [pickedPasses, setPickedPasses] = useState<Record<string, number>>({})
+  const pickedPass = (runId: string, loopId: string | undefined) =>
+    loopId ? pickedPasses[`${runId}:${loopId}`] : undefined
   const selectedLogId =
     pickedLogId ??
     (run?.state ? defaultStepId(run.state.order, run.state.steps) : undefined)
@@ -454,16 +578,44 @@ export function LogsPanel() {
               {selected && (
                 <div className="pb-1.5">
                   <RunSummaryLine run={item} />
-                  {item.state?.order.map((id) => (
-                    <StepRow
-                      key={id}
-                      nodeId={id}
-                      info={infoById.get(id)}
-                      step={item.state!.steps[id]}
-                      selected={selectedLogId === id}
-                      onSelect={selectLog}
-                    />
-                  ))}
+                  {item.state?.order.map((id) => {
+                    const state = item.state!
+                    const step = state.steps[id]
+                    const passes =
+                      infoById.get(id)?.type === "loop"
+                        ? loopPasses(state, id)
+                        : undefined
+                    return (
+                      <div key={id}>
+                        <StepRow
+                          nodeId={id}
+                          info={infoById.get(id)}
+                          step={stepAtPass(
+                            step,
+                            pickedPass(item.id, step.loop)
+                          )}
+                          selected={selectedLogId === id}
+                          onSelect={selectLog}
+                        />
+                        {passes && passes.started > 0 && (
+                          <PassPicker
+                            loop={step}
+                            started={passes.started}
+                            total={passes.total}
+                            picked={pickedPass(item.id, id)}
+                            onPick={(pass) =>
+                              setPickedPasses(({ ...picked }) => {
+                                const key = `${item.id}:${id}`
+                                if (pass === undefined) delete picked[key]
+                                else picked[key] = pass
+                                return picked
+                              })
+                            }
+                          />
+                        )}
+                      </div>
+                    )
+                  })}
                   {item.status === "failed" && item.error && (
                     <p className="flex items-start gap-2 py-1 pr-2 pl-8 text-xs text-destructive">
                       <CircleAlert className="mt-0.5 size-3.5 shrink-0" />
@@ -483,7 +635,10 @@ export function LogsPanel() {
     return logs
   }
 
-  const selectedStep = run.state.steps[selectedLogId]
+  const wholeStep: StepState | undefined = run.state.steps[selectedLogId]
+  // A step inside a loop is shown as it was in the pass picked under the loop.
+  const selectedPass = pickedPass(run.id, wholeStep?.loop)
+  const selectedStep = wholeStep && stepAtPass(wholeStep, selectedPass)
   const table =
     selectedStep?.status === "success"
       ? Object.values(selectedStep.output ?? {}).find(isTable)
@@ -503,6 +658,9 @@ export function LogsPanel() {
                   {" "}
                   · {infoById.get(selectedLogId)!.title}
                 </span>
+              )}
+              {selectedStep !== wholeStep && selectedPass !== undefined && (
+                <span className="normal-case"> · pass {selectedPass + 1}</span>
               )}
             </PanelLabel>
             {selectedStep?.status === "success" && (
