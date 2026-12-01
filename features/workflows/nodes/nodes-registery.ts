@@ -31,6 +31,9 @@ export type NodeField = {
   // - "login": a saved login, by ID
   input?: "fields" | "inputs" | "select" | "login"
   options?: { value: string; label: string }[]
+  // The value is a credential (a webhook URL, an API key in a header). It is
+  // left out of public share pages.
+  secret?: boolean
   // A line under the input in the Editor.
   hint?: string
 }
