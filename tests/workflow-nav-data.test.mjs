@@ -81,7 +81,7 @@ test("workflow page renders the rem-sized editor shell", async () => {
   assert.match(workflowShell, /"use client"/)
   assert.match(workflowShell, /from "@\/components\/ui\/resizable"/)
   assert.match(workflowShell, /orientation="horizontal"/)
-  assert.match(workflowShell, /className="size-full"/)
+  assert.match(workflowShell, /className="flex size-full min-h-0 flex-col"/)
   assert.match(workflowShell, /minSize="30rem"/)
   assert.match(workflowShell, /orientation="vertical"/)
   assert.match(workflowShell, /defaultSize="12rem"/)

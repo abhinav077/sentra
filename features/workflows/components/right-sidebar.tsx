@@ -6,9 +6,15 @@ import {
   type ReactFlowState,
   useReactFlow,
   useStore,
-  useStoreApi,
 } from "@xyflow/react"
-import { MoreHorizontal, Play, Square, Trash2 } from "lucide-react"
+import {
+  MoreHorizontal,
+  Play,
+  Square,
+  Trash2,
+  TriangleAlert,
+} from "lucide-react"
+import { useRoom } from "@liveblocks/react/suspense"
 import { useRouter } from "next/navigation"
 import { toast } from "sonner"
 
@@ -45,9 +51,12 @@ import { deleteWorkflowAction } from "@/features/workflows/action"
 import {
   createReference,
   getAncestors,
+  getReferencedTitles,
+  renameReferences,
 } from "@/features/workflows/lib/execution"
 import { cn } from "@/lib/utils"
 import { useRun } from "./run-context"
+import { useAddNode } from "./use-add-node"
 
 import {
   nodeRegistry,
@@ -174,6 +183,69 @@ function useConnections(nodeId: string | undefined): Connection[] {
 }
 
 // The Editor tab: one input per field on the selected node, or an empty state.
+// Renames a node and rewrites every {{Old.key}} reference to it.
+function TitleInput({ node }: { node: StepNodeType }) {
+  const { getNodes, updateNodeData } = useReactFlow<StepNodeType, Edge>()
+  const room = useRoom()
+  const [draft, setDraft] = useState(node.data.title)
+  const [prevTitle, setPrevTitle] = useState(node.data.title)
+  if (node.data.title !== prevTitle) {
+    setPrevTitle(node.data.title)
+    setDraft(node.data.title)
+  }
+
+  const commit = () => {
+    const next = draft.trim().replace(/[{}.]/g, "")
+    const previous = node.data.title
+    if (!next || next === previous) {
+      setDraft(previous)
+      return
+    }
+    const nodes = getNodes()
+    if (nodes.some((n) => n.id !== node.id && n.data.title === next)) {
+      toast.error(`A step called "${next}" already exists`)
+      setDraft(previous)
+      return
+    }
+    room.batch(() => {
+      updateNodeData(node.id, { title: next })
+      for (const other of nodes) {
+        const values = Object.fromEntries(
+          Object.entries(other.data.values).map(([key, value]) => [
+            key,
+            renameReferences(value, previous, next),
+          ])
+        )
+        if (JSON.stringify(values) !== JSON.stringify(other.data.values)) {
+          updateNodeData(other.id, { values })
+        }
+      }
+    })
+  }
+
+  return (
+    <div className="flex flex-col gap-1.5">
+      <Label htmlFor="node-title" className="text-xs">
+        Name
+      </Label>
+      <Input
+        id="node-title"
+        value={draft}
+        maxLength={60}
+        onChange={(e) => setDraft(e.target.value)}
+        onBlur={commit}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") e.currentTarget.blur()
+          if (e.key === "Escape") {
+            setDraft(node.data.title)
+            e.currentTarget.blur()
+          }
+        }}
+      />
+    </div>
+  )
+}
+
 function Inspector({ node }: { node: StepNodeType | undefined }) {
   const { updateNodeData } = useReactFlow<StepNodeType, Edge>()
   const connections = useConnections(node?.id)
@@ -222,9 +294,16 @@ function Inspector({ node }: { node: StepNodeType | undefined }) {
     }
   }
 
+  const upstreamTitles = new Set(connections.map((c) => c.title))
+  const brokenReferences = (value: string) =>
+    [...new Set(getReferencedTitles(value))].filter(
+      (referenced) => !upstreamTitles.has(referenced)
+    )
+
   return (
     <Section title={title} icon={<NodeIcon type={type} />}>
       <div className="flex flex-col gap-3 p-3">
+        <TitleInput key={node.id} node={node} />
         {def.fields.length === 0 ? (
           <p className="text-xs text-muted-foreground">No properties</p>
         ) : (
@@ -250,6 +329,16 @@ function Inspector({ node }: { node: StepNodeType | undefined }) {
                   }
                 }}
               />
+              {brokenReferences(values[field.key] ?? "").map((referenced) => (
+                <p
+                  key={referenced}
+                  className="flex items-start gap-1.5 text-xs text-amber-600 dark:text-amber-400"
+                >
+                  <TriangleAlert className="mt-0.5 size-3 shrink-0" />
+                  &ldquo;{referenced}&rdquo; isn&apos;t connected before this
+                  step, so it won&apos;t be filled in.
+                </p>
+              ))}
             </div>
           ))
         )}
@@ -299,91 +388,21 @@ const sections: { kind: StepNodeKind; label: string }[] = [
 // Every node type from the registry, filtered into the groups below.
 const definitions = Object.values(nodeRegistry) as NodeDefinition[]
 
-// Roughly the rendered size of a StepNode, so a new node lands centered on the
-// view rather than with its top-left corner there.
-const NODE_SIZE = { width: 200, height: 52 }
-
-// How far to shift a new node when another already sits at the same spot.
-const STACK_OFFSET = 24
-
-const escapeRegExp = (value: string) =>
-  value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
-
-// "Open URL 1", "Open URL 2", ... — one past the highest number already used by
-// this type, so titles stay unique even after nodes are deleted. A bare
-// "Open URL" (no number) counts as 1.
-function nextTitle(def: NodeDefinition, nodes: StepNodeType[]) {
-  const pattern = new RegExp(`^${escapeRegExp(def.label)}(?: (\\d+))?$`)
-  const highest = nodes
-    .filter((node) => node.data.type === def.type)
-    .reduce((max, node) => {
-      const match = node.data.title.match(pattern)
-      if (!match) return max
-      return Math.max(max, match[1] ? Number(match[1]) : 1)
-    }, 0)
-  return `${def.label} ${highest + 1}`
-}
-
-// Adds a node of the given type in the middle of the current canvas view.
-// Reads and writes the React Flow store shared through the ReactFlowProvider
-// on the workflow page, so this works from outside the <ReactFlow> component.
-function useAddNode() {
-  const { getNodes, addNodes } = useReactFlow<StepNodeType, Edge>()
-  const store = useStoreApi<StepNodeType, Edge>()
-
-  return (type: NodeType) => {
-    const def: NodeDefinition = nodeRegistry[type]
-    const nodes = getNodes()
-
-    if (
-      def.kind === "trigger" &&
-      nodes.some((n) => n.data.kind === "trigger")
-    ) {
-      toast.error("A workflow can only have one trigger", {
-        description: "Remove the existing trigger to add a different one.",
-      })
-      return
-    }
-
-    // Center of the canvas pane, converted from screen space to flow space.
-    const { width, height, transform } = store.getState()
-    const [tx, ty, zoom] = transform
-    let position = {
-      x: (width / 2 - tx) / zoom - NODE_SIZE.width / 2,
-      y: (height / 2 - ty) / zoom - NODE_SIZE.height / 2,
-    }
-
-    // Repeated clicks without panning would stack nodes exactly; fan them out.
-    const occupied = (p: { x: number; y: number }) =>
-      nodes.some(
-        (n) =>
-          Math.abs(n.position.x - p.x) < 1 && Math.abs(n.position.y - p.y) < 1
-      )
-    while (occupied(position)) {
-      position = { x: position.x + STACK_OFFSET, y: position.y + STACK_OFFSET }
-    }
-
-    addNodes({
-      id: crypto.randomUUID(),
-      type: "step",
-      position,
-      data: {
-        type,
-        kind: def.kind,
-        // There is only ever one trigger, so it needs no number.
-        title: def.kind === "trigger" ? def.label : nextTitle(def, nodes),
-        values: {},
-      },
-    })
-  }
-}
-
 // The Toolbar tab: a button per node type that adds it to the canvas.
-function Palette() {
+function Palette({ selected }: { selected: StepNodeType | undefined }) {
   const add = useAddNode()
 
   return (
     <Section title="Toolbar">
+      {selected && (
+        <p className="px-3 pt-2 text-xs text-muted-foreground">
+          New actions are added after{" "}
+          <span className="font-medium text-foreground">
+            {selected.data.title}
+          </span>
+          .
+        </p>
+      )}
       <Accordion
         type="multiple"
         defaultValue={sections.map((s) => s.kind)}
@@ -405,7 +424,13 @@ function Palette() {
                   <Button
                     key={def.type}
                     variant="ghost"
-                    onClick={() => add(def.type as NodeType)}
+                    onClick={() =>
+                      add(def.type as NodeType, {
+                        // With a step selected, new actions go after it.
+                        connectFrom:
+                          def.kind === "action" ? selected?.id : undefined,
+                      })
+                    }
                     className="justify-start gap-2.5 px-1.5 text-xs"
                   >
                     <NodeIcon type={def.type as NodeType} />
@@ -563,7 +588,7 @@ export function RightSidebar({ workflowId }: { workflowId: string }) {
           </TabsTrigger>
         </TabsList>
         <TabsContent value="toolbar" className="flex min-h-0 flex-col">
-          <Palette />
+          <Palette selected={selected} />
         </TabsContent>
         <TabsContent value="editor" className="flex min-h-0 flex-col">
           <Inspector node={selected} />
