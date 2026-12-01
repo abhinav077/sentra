@@ -1,0 +1,68 @@
+{
+  "results": [
+    {
+      "run": 1,
+      "runId": "run_06h35ltkc8r3arjj3j775ei8a2",
+      "ok": true,
+      "wallMs": 36240,
+      "runMs": 30614,
+      "error": null,
+      "tokens": 12400,
+      "costUsd": 0.0031875,
+      "retriedSteps": 0,
+      "recoveredSteps": 0,
+      "cache": [
+        "miss",
+        "miss"
+      ]
+    },
+    {
+      "run": 2,
+      "runId": "run_06h35m3fb2e26d5bhn538ht2a2",
+      "ok": true,
+      "wallMs": 18073,
+      "runMs": 13904,
+      "error": null,
+      "tokens": 0,
+      "costUsd": 0,
+      "retriedSteps": 0,
+      "recoveredSteps": 0,
+      "cache": [
+        "hit",
+        "hit"
+      ]
+    },
+    {
+      "run": 3,
+      "runId": "run_06h35m73gjcch49udrrhphpfa2",
+      "ok": true,
+      "wallMs": 19679,
+      "runMs": 13949,
+      "error": null,
+      "tokens": 0,
+      "costUsd": 0,
+      "retriedSteps": 0,
+      "recoveredSteps": 0,
+      "cache": [
+        "hit",
+        "hit"
+      ]
+    },
+    {
+      "run": 4,
+      "runId": "run_06h35matpmk8s5didmuj5fida2",
+      "ok": true,
+      "wallMs": 18937,
+      "runMs": 14348,
+      "error": null,
+      "tokens": 0,
+      "costUsd": 0,
+      "retriedSteps": 0,
+      "recoveredSteps": 0,
+      "cache": [
+        "hit",
+        "hit"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,25 @@
+{
+  "all": [
+    {
+      "concurrent": 5,
+      "succeeded": 5,
+      "totalSeconds": 21,
+      "medianSeconds": 17.3,
+      "slowestSeconds": 17.4
+    },
+    {
+      "concurrent": 10,
+      "succeeded": 10,
+      "totalSeconds": 20.5,
+      "medianSeconds": 16,
+      "slowestSeconds": 18.8
+    },
+    {
+      "concurrent": 20,
+      "succeeded": 20,
+      "totalSeconds": 27.5,
+      "medianSeconds": 19.5,
+      "slowestSeconds": 25.7
+    }
+  ]
+}

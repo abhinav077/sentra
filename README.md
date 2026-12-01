@@ -49,6 +49,20 @@ out each step while the canvas and the logs panel update live.
   steps and minutes per run, and the Pro-only Agent step and session replay.
   Requests are rate-limited per caller in Postgres (`lib/rate-limit.ts`).
 
+## Measured results
+
+Measured with `scripts/benchmark.mjs` on one laptop: the Trigger.dev dev worker, a local headless Chrome, Gemini 3.1 Flash Lite on its free tier. Raw output is in `scripts/results/`. Times run from "run started" to "run finished" and include about 10 seconds of worker start-up in dev.
+
+| Test | Result |
+|---|---|
+| Benchmark suite: 12 tasks (API calls, a loop, a condition, screenshots, typed extraction, act, observe, extract then summarise) | 12 of 12 succeeded; median 24.8s; about $0.001 per run |
+| Cached replay: the same two-click workflow run 4 times | Run 1 asked the AI (12,400 tokens, 36.2s, $0.0032); runs 2 to 4 replayed saved actions: 0 tokens, 18.9s median. That is 48% faster and 100% fewer AI tokens |
+| Load test: runs started at the same moment, no AI | 5, 10 and 20 at once: all succeeded (35 of 35); 20 at once finished in 27.5s |
+
+Limits of these numbers: one machine, one day, 12 tasks and 4 cached runs, so treat them as a snapshot. No run needed a retry, so the retry logic has no measured result. The load test uses steps without the AI because Gemini's free tier allows 15 requests a minute.
+
+Reproduce: start `npm run trigger:dev` with `BROWSER_PROVIDER=local`, then run `node --env-file=.env.local scripts/benchmark.mjs bench`, `cache` or `load 5 10 20`.
+
 ## Getting started
 
 1. Install: `npm install`

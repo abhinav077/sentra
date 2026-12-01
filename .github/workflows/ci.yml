@@ -1,0 +1,29 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm test
+      # Placeholder values: the build only needs the variables to exist.
+      - run: npm run build
+        env:
+          DATABASE_URL: postgres://user:password@localhost:5432/sentra
+          NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: pk_test_Y2xlcmsuZXhhbXBsZS5jb20k
+          CLERK_SECRET_KEY: sk_test_placeholder
+          LIVEBLOCKS_SECRET_KEY: sk_dev_placeholder
+          NEXT_PUBLIC_LIVEBLOCKS_PUBLIC_KEY: pk_dev_placeholder
+          TRIGGER_SECRET_KEY: tr_dev_placeholder
