@@ -70,3 +70,29 @@ test("durations are formatted for the logs panel", () => {
   assert.equal(formatDuration(10_500), "10.5s")
   assert.equal(formatDuration(162_800), "2m 42.8s")
 })
+
+test("cycle detection blocks loops and self-links", async () => {
+  const { wouldCreateCycle } =
+    await import("../features/workflows/lib/execution.ts")
+  const graph = {
+    nodes: [node("start", "trigger"), node("a"), node("b")],
+    edges: [edge("start", "a"), edge("a", "b")],
+  }
+  assert.equal(wouldCreateCycle(graph, "b", "a"), true)
+  assert.equal(wouldCreateCycle(graph, "a", "a"), true)
+  assert.equal(wouldCreateCycle(graph, "start", "b"), false)
+})
+
+test("renaming rewrites references and finds referenced titles", async () => {
+  const { renameReferences, getReferencedTitles } =
+    await import("../features/workflows/lib/execution.ts")
+  assert.equal(
+    renameReferences(
+      "Go to {{Open URL 1.url}} ({{ Open URL 1.title}})",
+      "Open URL 1",
+      "Docs"
+    ),
+    "Go to {{Docs.url}} ({{Docs.title}})"
+  )
+  assert.deepEqual(getReferencedTitles("{{A.x}} and {{ B 2.y }}"), ["A", "B 2"])
+})

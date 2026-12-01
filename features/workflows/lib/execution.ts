@@ -148,3 +148,52 @@ export function formatDuration(ms: number) {
   const minutes = Math.floor(seconds / 60)
   return `${minutes}m ${(seconds - minutes * 60).toFixed(1)}s`
 }
+
+// True when adding source → target would close a loop (or links a node to itself).
+export function wouldCreateCycle(
+  graph: WorkflowGraph,
+  source: string,
+  target: string
+) {
+  return source === target || getAncestors(graph, source).includes(target)
+}
+
+const titleReference = (title: string) =>
+  new RegExp(
+    `\\{\\{\\s*${title.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\.`,
+    "g"
+  )
+
+// Rewrites {{Old Title.key}} to {{New Title.key}} in a field value.
+export function renameReferences(value: string, from: string, to: string) {
+  return value.replace(titleReference(from), `{{${to}.`)
+}
+
+// The titles referenced as {{Title.key}} in a value.
+export function getReferencedTitles(value: string) {
+  return [...value.matchAll(referencePattern)].map((match) => match[1].trim())
+}
+
+type FlowNode = GraphNode & { [key: string]: unknown }
+type FlowEdge = GraphEdge & { [key: string]: unknown }
+
+// Strips React Flow's UI-only fields (selected, measured, ...) so the graph
+// can be saved or sent to a run.
+export function toGraph(nodes: FlowNode[], edges: FlowEdge[]): WorkflowGraph {
+  return {
+    nodes: nodes.map(({ id, type, position, data }) => ({
+      id,
+      type,
+      position,
+      data,
+    })),
+    edges: edges.map(({ id, source, target, sourceHandle, targetHandle }) => ({
+      id,
+      source,
+      target,
+      sourceHandle,
+      targetHandle,
+      type: "workflow",
+    })),
+  }
+}

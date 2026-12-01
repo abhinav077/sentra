@@ -19,10 +19,13 @@ import {
 import { toast } from "sonner"
 
 import { cancelRunAction, runWorkflowAction } from "@/features/workflows/action"
-import type { RunState, StepState } from "@/features/workflows/lib/execution"
+import {
+  toGraph,
+  type RunState,
+  type StepState,
+} from "@/features/workflows/lib/execution"
 import type { ValidationIssue } from "@/features/workflows/lib/validate"
 import type { StepNodeType } from "@/features/workflows/nodes/nodes-registery"
-import type { WorkflowGraph } from "@/features/workflows/nodes/workflow-graph"
 import type { runWorkflowTask } from "@/src/trigger/run-workflow"
 
 type ActiveRun = { runId: string; publicAccessToken: string }
@@ -53,26 +56,6 @@ const FINISHED = new Set([
   "EXPIRED",
   "TIMED_OUT",
 ])
-
-// Strip React Flow's UI-only fields (selected, measured, ...) before sending.
-function toGraph(nodes: StepNodeType[], edges: Edge[]): WorkflowGraph {
-  return {
-    nodes: nodes.map(({ id, type, position, data }) => ({
-      id,
-      type,
-      position,
-      data,
-    })),
-    edges: edges.map(({ id, source, target, sourceHandle, targetHandle }) => ({
-      id,
-      source,
-      target,
-      sourceHandle,
-      targetHandle,
-      type: "avoiding",
-    })),
-  }
-}
 
 function selectGraphKey(state: ReactFlowState) {
   const nodes = state.nodes as StepNodeType[]
