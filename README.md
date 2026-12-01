@@ -12,7 +12,7 @@ out each step while the canvas and the logs panel update live.
 - **Nodes**
   | Node | What it does | Outputs |
   | --- | --- | --- |
-  | Start | Trigger: the workflow begins here | – |
+  | Start | Trigger: the workflow begins here, with the inputs it asks for | its inputs, `startedAt` |
   | Open URL | Navigates the browser | `url`, `title` |
   | Act | One natural-language action ("click Sign in") | `message`, `success`, `url` |
   | Extract | Pulls data from the page | `extraction`, `url` |
@@ -25,6 +25,14 @@ out each step while the canvas and the logs panel update live.
   Browserbase. Node status (running, success, failed) streams back over
   Trigger.dev Realtime. Everyone in the room sees the run, and it can be
   stopped from the Run/Stop button.
+- **Triggers**: besides the Run button, a workflow can run on a schedule
+  (every hour, every day, chosen weekdays or a cron expression, in a timezone)
+  and from a webhook (`POST /api/hooks/<token>`). The Start step defines named
+  inputs; Run asks for them, a webhook call sends them as JSON, and a schedule
+  uses their defaults. Steps use them as `{{Start.<name>}}`.
+- **Notifications**: per workflow, an email (Resend) and/or a Slack message
+  when a run fails or after every run. The Slack webhook URL is stored
+  encrypted and never sent back to the browser.
 - **Logs and output**: per-step timing in the Logs panel. Click a step to see
   its JSON output or its error.
 - **Plans and limits**: Free and Pro per organization through Clerk Billing

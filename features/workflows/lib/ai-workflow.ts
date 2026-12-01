@@ -15,6 +15,7 @@ import {
   serializeExtractFields,
   type ExtractField,
 } from "./extract-fields.ts"
+import { runInputOutputs } from "./run-inputs.ts"
 
 type GraphNode = WorkflowGraph["nodes"][number]
 
@@ -282,7 +283,13 @@ export function buildGraph({
           if (reported.has(reference)) continue
           const source = upstream.get(title)
           const outputs = source
-            ? (catalog[source.data.type]?.outputs ?? [])
+            ? [
+                ...(catalog[source.data.type]?.outputs ?? []),
+                // The Start step's run inputs are outputs too.
+                ...(source.data.kind === "trigger"
+                  ? runInputOutputs(source.data.values?.inputs)
+                  : []),
+              ]
             : []
           if (!source) {
             issues.push(

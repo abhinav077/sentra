@@ -17,6 +17,7 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip"
 import { parseExtractFields } from "@/features/workflows/lib/extract-fields"
+import { parseRunInputs } from "@/features/workflows/lib/run-inputs"
 import {
   nodeRegistry,
   type NodeDefinition,
@@ -70,6 +71,11 @@ function StepIcon({
 
 // A field's value as the node shows it on one line.
 function fieldSummary(field: NodeField, value: string | undefined) {
+  if (field.input === "inputs") {
+    return parseRunInputs(value)
+      .map((item) => item.name)
+      .join(", ")
+  }
   if (field.input !== "fields") return value ?? ""
   return parseExtractFields(value)
     .map((item) => item.name)

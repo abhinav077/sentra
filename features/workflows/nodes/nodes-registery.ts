@@ -67,11 +67,21 @@ export const nodeRegistry = {
     type: "start",
     kind: "trigger",
     label: "Start",
-    description: "Starts the workflow when Run is pressed.",
+    description:
+      "Starts the workflow: from the Run button, on a schedule or from a webhook. Its inputs are values a run is started with.",
     icon: MousePointerClick,
     accent: "bg-blue-500 text-white",
-    fields: [],
-    outputs: [],
+    fields: [
+      {
+        key: "inputs",
+        label: "Inputs",
+        input: "inputs",
+        required: false,
+        hint: "Values this workflow asks for when it starts. Use one in a later step as {{Start.name}}.",
+      },
+    ],
+    // Its inputs are outputs too (see nodes/node-outputs.ts).
+    outputs: [{ key: "startedAt", label: "Started at" }],
   },
   "open-url": {
     type: "open-url",

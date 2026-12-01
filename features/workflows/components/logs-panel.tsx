@@ -108,6 +108,14 @@ function RunRow({
           })}
         </span>
       </span>
+      {(run.trigger === "schedule" || run.trigger === "webhook") && (
+        <span
+          title={`Started by ${run.trigger === "schedule" ? "its schedule" : "a webhook call"}`}
+          className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[0.6875rem] leading-none font-medium text-muted-foreground"
+        >
+          {run.trigger === "schedule" ? "Schedule" : "Webhook"}
+        </span>
+      )}
       <span className="ml-auto flex shrink-0 items-center gap-3 text-xs text-muted-foreground tabular-nums">
         {run.state?.costUsd !== undefined && run.state.costUsd > 0 && (
           <span title="Estimated cost (AI tokens + browser time)">

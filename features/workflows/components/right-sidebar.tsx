@@ -60,9 +60,10 @@ import {
 import {
   createReference,
   getAncestors,
-  getReferencedTitles,
+  getReferences,
   renameReferences,
 } from "@/features/workflows/lib/execution"
+import { getNodeOutputs } from "@/features/workflows/nodes/node-outputs"
 import { cn } from "@/lib/utils"
 import { FieldControl } from "./field-control"
 import { NotificationsDialog } from "./notifications-dialog"
@@ -183,7 +184,7 @@ function useConnections(nodeId: string | undefined): Connection[] {
     const connections: Connection[] = nodes
       .filter((node) => ancestorIds.has(node.id))
       .flatMap((node) =>
-        (nodeRegistry[node.data.type]?.outputs ?? []).map((output) => ({
+        getNodeOutputs(node).map((output) => ({
           nodeId: node.id,
           type: node.data.type,
           title: node.data.title,
@@ -316,11 +317,22 @@ function Inspector({
     }
   }
 
+  // What is wrong with a field's {{references}}: a step that doesn't run
+  // before this one, or a value the Start step doesn't have.
   const upstreamTitles = new Set(connections.map((c) => c.title))
-  const brokenReferences = (value: string) =>
-    [...new Set(getReferencedTitles(value))].filter(
-      (referenced) => !upstreamTitles.has(referenced)
-    )
+  const referenceWarnings = (value: string) => {
+    const warnings = getReferences(value).flatMap(({ title, key }) => {
+      if (!upstreamTitles.has(title)) {
+        return `“${title}” isn’t connected before this step, so it won’t be filled in.`
+      }
+      const outputs = connections.filter((c) => c.title === title)
+      return nodeRegistry[outputs[0].type].kind === "trigger" &&
+        !outputs.some((c) => c.key === key)
+        ? `“${title}” has no input called “${key}”, so it won’t be filled in.`
+        : []
+    })
+    return [...new Set(warnings)]
+  }
 
   return (
     <Section title={title} icon={<NodeIcon type={type} />}>
@@ -363,14 +375,13 @@ function Inspector({
                 {field.hint && (
                   <p className="text-xs text-muted-foreground">{field.hint}</p>
                 )}
-                {brokenReferences(values[field.key] ?? "").map((referenced) => (
+                {referenceWarnings(values[field.key] ?? "").map((warning) => (
                   <p
-                    key={referenced}
+                    key={warning}
                     className="flex items-start gap-1.5 text-xs text-amber-600 dark:text-amber-400"
                   >
                     <TriangleAlert className="mt-0.5 size-3 shrink-0" />
-                    &ldquo;{referenced}&rdquo; isn&apos;t connected before this
-                    step, so it won&apos;t be filled in.
+                    {warning}
                   </p>
                 ))}
               </div>

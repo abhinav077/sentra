@@ -28,21 +28,30 @@ import {
 import {
   markStopped,
   toGraph,
+  type RunInputs,
   type RunState,
+  type RunTrigger,
   type StepState,
 } from "@/features/workflows/lib/execution"
+import {
+  findRunInputs,
+  type RunInput,
+} from "@/features/workflows/lib/run-inputs"
 import type { ValidationIssue } from "@/features/workflows/lib/validate"
 import type { StepNodeType } from "@/features/workflows/nodes/nodes-registery"
 import type { WorkflowGraph } from "@/features/workflows/nodes/workflow-graph"
 import type { WorkflowRun, WorkflowRunStatus } from "@/lib/db/schema"
 import type { runWorkflowTask } from "@/src/trigger/run-workflow"
+import { RunInputsDialog } from "./run-inputs-dialog"
 
 // A run as the history list shows it. Finished runs come from the database;
 // recent and live ones from Trigger.dev Realtime.
 export type RunSummary = Pick<
   WorkflowRun,
   "id" | "status" | "state" | "error" | "startedAt"
->
+> &
+  // What started the run. Unset means by hand.
+  Partial<Pick<WorkflowRun, "trigger">>
 
 type RunContextValue = {
   workflowId: string
@@ -59,7 +68,8 @@ type RunContextValue = {
   selectedLogId: string | undefined
   selectLog: (nodeId: string | undefined) => void
   // Runs the workflow as it is on the canvas, or the given graph (for a
-  // change that hasn't reached the canvas yet).
+  // change that hasn't reached the canvas yet). When the Start step defines
+  // inputs, a dialog asks for them first.
   start: (graph?: WorkflowGraph) => void
   stop: () => void
 }
@@ -82,6 +92,13 @@ function toStatus(triggerStatus: string): WorkflowRunStatus {
     default:
       return "running"
   }
+}
+
+// A live run's trigger, from the "trigger:<what>" tag it was started with.
+function triggerFromTags(tags: string[] | undefined): RunTrigger | undefined {
+  if (tags?.includes("trigger:schedule")) return "schedule"
+  if (tags?.includes("trigger:webhook")) return "webhook"
+  return undefined
 }
 
 function selectGraphKey(state: ReactFlowState) {
@@ -193,6 +210,7 @@ export function RunProvider({
             ? (live.error?.message ?? live.status.toLowerCase())
             : null,
         startedAt: live.createdAt,
+        trigger: stored?.trigger ?? triggerFromTags(live.tags),
       })
     }
     return [...byId.values()].sort(
@@ -209,14 +227,11 @@ export function RunProvider({
     selectLog(undefined)
   }, [])
 
-  const start = useCallback(
-    (graph?: WorkflowGraph) => {
+  const launch = useCallback(
+    (graph: WorkflowGraph, inputs?: RunInputs) => {
       startTransition(async () => {
         try {
-          const result = await runWorkflowAction(
-            workflowId,
-            graph ?? toGraph(getNodes(), getEdges())
-          )
+          const result = await runWorkflowAction(workflowId, graph, inputs)
 
           if (!result.ok) {
             setIssues(result.issues)
@@ -240,7 +255,23 @@ export function RunProvider({
         }
       })
     },
-    [getEdges, getNodes, workflowId]
+    [workflowId]
+  )
+
+  // The run waiting for its inputs: the dialog is open while this is set.
+  const [asking, setAsking] = useState<{
+    graph: WorkflowGraph
+    inputs: RunInput[]
+  }>()
+
+  const start = useCallback(
+    (graph?: WorkflowGraph) => {
+      const target = graph ?? toGraph(getNodes(), getEdges())
+      const inputs = findRunInputs(target)
+      if (inputs.length > 0) setAsking({ graph: target, inputs })
+      else launch(target)
+    },
+    [getEdges, getNodes, launch]
   )
 
   const stop = useCallback(() => {
@@ -280,7 +311,19 @@ export function RunProvider({
     workflowId,
   ])
 
-  return <RunContext.Provider value={value}>{children}</RunContext.Provider>
+  return (
+    <RunContext.Provider value={value}>
+      {children}
+      <RunInputsDialog
+        inputs={asking?.inputs}
+        onClose={() => setAsking(undefined)}
+        onRun={(values) => {
+          if (asking) launch(asking.graph, values)
+          setAsking(undefined)
+        }}
+      />
+    </RunContext.Provider>
+  )
 }
 
 export function useRun() {

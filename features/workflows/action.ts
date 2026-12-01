@@ -23,15 +23,22 @@ import {
   updateWorkflowGraph,
 } from "./data"
 import type { GraphChange } from "./lib/ai-workflow"
-import { getAncestors, resolveTemplate, type RunInputs } from "./lib/execution"
+import {
+  findTrigger,
+  getAncestors,
+  resolveTemplate,
+  type RunInputs,
+} from "./lib/execution"
 import {
   EXTRACT_FIELD_TYPE_LABELS,
   parseExtractFields,
 } from "./lib/extract-fields"
 import { graphSizeProblem } from "./lib/graph-limits"
+import { inputsForRun } from "./lib/run-inputs"
 import { validateWorkflow, type ValidationIssue } from "./lib/validate"
 import { createStarterGraph, type WorkflowGraph } from "./nodes/workflow-graph"
 import { startWorkflowRun } from "./start-run"
+import { removeTriggerSchedule } from "./triggers"
 
 async function requireOrg() {
   const { orgId } = await auth()
@@ -91,6 +98,12 @@ export async function deleteWorkflowAction(workflowId: string) {
         .deleteRoom(workflowId)
         .catch(() => undefined)
     )
+    // Its schedule would keep firing otherwise. (If this fails, the
+    // scheduled task removes the schedule the next time it fires.)
+    const scheduleId = deleted.triggerScheduleId
+    if (scheduleId) {
+      after(() => removeTriggerSchedule(scheduleId).catch(() => undefined))
+    }
   }
 
   // The client navigates home itself once this resolves.
@@ -142,6 +155,15 @@ export async function runWorkflowAction(
     return { ok: false, issues }
   }
 
+  // Only the inputs the Start step defines, with defaults filled in.
+  const resolved = inputsForRun(graph, inputs)
+  if (!resolved.ok) {
+    return {
+      ok: false,
+      issues: [{ nodeId: findTrigger(graph)?.id, message: resolved.message }],
+    }
+  }
+
   await updateWorkflowGraph(orgId, workflowId, graph)
 
   const started = await startWorkflowRun({
@@ -150,7 +172,7 @@ export async function runWorkflowAction(
     graph,
     trigger: "manual",
     triggeredBy: userId,
-    inputs,
+    inputs: resolved.inputs,
   })
   if (!started.ok) {
     return {
@@ -200,8 +222,8 @@ export async function getFinishedRunAction(runId: string) {
   const run = await getRun(orgId, runId)
   if (!run || run.status === "running") return null
 
-  const { id, status, state, error, startedAt } = run
-  return { id, status, state, error, startedAt }
+  const { id, status, state, error, startedAt, trigger } = run
+  return { id, status, state, error, startedAt, trigger }
 }
 
 // Why an AI request failed, in words for a toast.
