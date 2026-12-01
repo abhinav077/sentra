@@ -30,6 +30,9 @@ out each step while the canvas and the logs panel update live.
   and from a webhook (`POST /api/hooks/<token>`). The Start step defines named
   inputs; Run asks for them, a webhook call sends them as JSON, and a schedule
   uses their defaults. Steps use them as `{{Start.<name>}}`.
+- **Notifications**: per workflow, an email (Resend) and/or a Slack message
+  when a run fails or after every run. The Slack webhook URL is stored
+  encrypted and never sent back to the browser.
 - **Logs and output**: per-step timing in the Logs panel. Click a step to see
   its JSON output or its error.
 
