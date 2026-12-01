@@ -38,10 +38,13 @@ export function Room({
       }}
     >
       <RoomProvider id={roomId}>
-        <ClientSideSuspense fallback={
-          <div className="flex min-h-svh items-center justify-center">
-            <Spinner className="flex min-h-svh items-center justify-center" />
-          </div>}>
+        <ClientSideSuspense
+          fallback={
+            <div className="flex min-h-svh items-center justify-center">
+              <Spinner className="flex min-h-svh items-center justify-center" />
+            </div>
+          }
+        >
           {children}
         </ClientSideSuspense>
       </RoomProvider>

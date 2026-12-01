@@ -30,10 +30,7 @@ type WorkflowNavProps = {
   createWorkflow: (name: string) => Promise<void>
 }
 
-export function WorkflowNav({
-  workflows,
-  createWorkflow,
-}: WorkflowNavProps) {
+export function WorkflowNav({ workflows, createWorkflow }: WorkflowNavProps) {
   const { state } = useSidebar()
   const pathname = usePathname()
   const [isPending, startTransition] = useTransition()

@@ -15,11 +15,11 @@ import type { StepNodeType } from "@/features/workflows/nodes/nodes-registery"
 import type { WorkflowGraph } from "@/features/workflows/nodes/workflow-graph"
 import { AvoidingEdge } from "./avoiding-edge"
 import { StepNode } from "./step-nodes"
-import {AvatarStack} from "@liveblocks/react-ui"
+import { AvatarStack } from "@liveblocks/react-ui"
 
-import "@xyflow/react/dist/style.css";
-import "@liveblocks/react-ui/styles.css";
-import "@liveblocks/react-flow/styles.css";
+import "@xyflow/react/dist/style.css"
+import "@liveblocks/react-ui/styles.css"
+import "@liveblocks/react-flow/styles.css"
 
 const nodeTypes = { step: StepNode }
 const edgeTypes = { avoiding: AvoidingEdge }
