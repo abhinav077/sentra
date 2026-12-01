@@ -5,6 +5,7 @@ import type { TokenUsage } from "./execution"
 
 // USD per 1M tokens, by STAGEHAND_MODEL. Unknown models fall back to default.
 const MODEL_PRICES: Record<string, { input: number; output: number }> = {
+  "google/gemini-3.1-flash-lite": { input: 0.25, output: 1.5 },
   "google/gemini-3-flash-preview": { input: 0.5, output: 3 },
   default: { input: 0.5, output: 3 },
 }

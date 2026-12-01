@@ -38,7 +38,7 @@ type LiveRun = {
 const liveRuns = new Map<string, LiveRun>()
 
 function model() {
-  return process.env.STAGEHAND_MODEL ?? "google/gemini-3-flash-preview"
+  return process.env.STAGEHAND_MODEL ?? "google/gemini-3.1-flash-lite"
 }
 
 async function readUsage(stagehand: Stagehand): Promise<TokenUsage> {

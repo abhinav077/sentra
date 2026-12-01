@@ -14,7 +14,7 @@ export function getBrowserProvider(): BrowserProvider {
 
 export function createStagehand(provider = getBrowserProvider()) {
   const common = {
-    model: process.env.STAGEHAND_MODEL ?? "google/gemini-3-flash-preview",
+    model: process.env.STAGEHAND_MODEL ?? "google/gemini-3.1-flash-lite",
     verbose: 1 as const,
     // Stagehand's default logger (pino) starts a helper thread from a file
     // that doesn't exist inside the Trigger.dev bundle, crashing the run.
