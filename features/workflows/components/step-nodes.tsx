@@ -1,14 +1,38 @@
 import { memo } from "react"
-import { Handle, Position, type NodeProps } from "@xyflow/react"
-import { Check, LoaderCircle, X } from "lucide-react"
+import {
+  type Edge,
+  Handle,
+  NodeToolbar,
+  Position,
+  type NodeProps,
+  useReactFlow,
+} from "@xyflow/react"
+import { useRoom } from "@liveblocks/react/suspense"
+import { Check, Copy, LoaderCircle, Plus, Trash2, X } from "lucide-react"
 
+import { Button } from "@/components/ui/button"
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip"
 import {
   nodeRegistry,
   type NodeDefinition,
   type StepNodeType,
 } from "@/features/workflows/nodes/nodes-registery"
 import { cn } from "@/lib/utils"
+import { useQuickAdd } from "./quick-add"
 import { useRun } from "./run-context"
+import { findFreePosition, nextTitle } from "./use-add-node"
+
+// The handle element is a large, invisible hit area; the visible bar is drawn
+// by its ::after pseudo-element on the outer side (where React Flow attaches
+// the edge) and grows on hover.
+const handleBase =
+  "h-9! w-5! min-w-0! rounded-none! border-0! bg-transparent! after:absolute after:top-1/2 after:h-3.5 after:w-1.5 after:-translate-y-1/2 after:bg-border after:transition-all hover:after:h-5 hover:after:w-2 hover:after:bg-primary"
+const targetHandleClass = `${handleBase} after:left-0 after:rounded-l-xs`
+const sourceHandleClass = `${handleBase} after:right-0 after:rounded-r-xs`
 
 function StepIcon({
   def,
@@ -42,10 +66,79 @@ function StepIcon({
   )
 }
 
+function NodeActions({ id }: { id: string }) {
+  const { getNode, getNodes, addNodes, deleteElements, updateNode } =
+    useReactFlow<StepNodeType, Edge>()
+  const room = useRoom()
+
+  const duplicate = () => {
+    const node = getNode(id)
+    if (!node || node.data.kind === "trigger") return
+    const def = nodeRegistry[node.data.type]
+    const nodes = getNodes()
+    const copyId = crypto.randomUUID()
+    room.batch(() => {
+      updateNode(id, { selected: false })
+      addNodes({
+        id: copyId,
+        type: "step",
+        selected: true,
+        position: findFreePosition(
+          { x: node.position.x + 40, y: node.position.y + 40 },
+          nodes
+        ),
+        data: {
+          ...node.data,
+          title: nextTitle(def.label, node.data.type, nodes),
+          values: { ...node.data.values },
+        },
+      })
+    })
+  }
+
+  const isTrigger = getNode(id)?.data.kind === "trigger"
+
+  return (
+    <div className="flex items-center gap-0.5 rounded-md border bg-popover p-0.5 shadow-sm">
+      {!isTrigger && (
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button
+              size="icon"
+              variant="ghost"
+              className="size-7"
+              aria-label="Duplicate step"
+              onClick={duplicate}
+            >
+              <Copy className="size-3.5" />
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent>Duplicate</TooltipContent>
+        </Tooltip>
+      )}
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <Button
+            size="icon"
+            variant="ghost"
+            className="size-7 text-destructive hover:text-destructive"
+            aria-label="Delete step"
+            onClick={() => void deleteElements({ nodes: [{ id }] })}
+          >
+            <Trash2 className="size-3.5" />
+          </Button>
+        </TooltipTrigger>
+        <TooltipContent>Delete (⌫)</TooltipContent>
+      </Tooltip>
+    </div>
+  )
+}
+
 function StepNodeComponent({ id, data, selected }: NodeProps<StepNodeType>) {
   const { type, kind, title, values } = data
   const def: NodeDefinition | undefined = nodeRegistry[type]
   const { getStep, hasIssue } = useRun()
+  const openQuickAdd = useQuickAdd()
   const status = getStep(id)?.status
 
   if (!def) return null
@@ -54,21 +147,35 @@ function StepNodeComponent({ id, data, selected }: NodeProps<StepNodeType>) {
   const hasTarget = kind !== "trigger"
   const isFailed = status === "failed" || hasIssue(id)
 
+  const handleAddNext = (event: React.MouseEvent<HTMLButtonElement>) => {
+    event.stopPropagation()
+    const root = event.currentTarget.closest("[data-quick-add-root]")
+    const button = event.currentTarget.getBoundingClientRect()
+    const origin = root?.getBoundingClientRect() ?? { left: 0, top: 0 }
+    openQuickAdd({
+      anchor: { x: button.right - origin.left + 4, y: button.top - origin.top },
+      connectFrom: id,
+    })
+  }
+
   return (
     <div
       className={cn(
-        "max-w-80 min-w-50 rounded-(--radius) border-2 border-border bg-card text-card-foreground transition-colors",
+        "group/node relative max-w-80 min-w-55 rounded-(--radius) border-2 border-border bg-card text-card-foreground transition-colors",
         status === "running" && "border-blue-500",
         isFailed && "border-destructive",
         selected && "ring-2 ring-ring ring-offset-2 ring-offset-background"
       )}
     >
+      <NodeToolbar position={Position.Top} align="end" offset={8}>
+        <NodeActions id={id} />
+      </NodeToolbar>
+
       {hasTarget && (
         <Handle
           type="target"
           position={Position.Left}
-          style={{ transform: "translate(-100%, -50%)" }}
-          className="h-3.5! w-1.5! min-w-0! rounded-l-xs! rounded-r-none! border-0! bg-border!"
+          className={targetHandleClass}
         />
       )}
 
@@ -103,9 +210,19 @@ function StepNodeComponent({ id, data, selected }: NodeProps<StepNodeType>) {
       <Handle
         type="source"
         position={Position.Right}
-        style={{ transform: "translate(100%, -50%)" }}
-        className="h-3.5! w-1.5! min-w-0! rounded-l-none! rounded-r-xs! border-0! bg-border!"
+        className={sourceHandleClass}
       />
+
+      {/* Quick add: appears on hover, next to the output handle. */}
+      <button
+        type="button"
+        aria-label="Add a connected step"
+        title="Add a connected step"
+        onClick={handleAddNext}
+        className="nodrag nopan absolute top-1/2 -right-10 flex size-6 -translate-y-1/2 items-center justify-center rounded-full border bg-background text-muted-foreground opacity-0 shadow-sm transition-opacity group-hover/node:opacity-100 hover:border-primary hover:text-primary focus-visible:opacity-100"
+      >
+        <Plus className="size-3.5" />
+      </button>
     </div>
   )
 }
