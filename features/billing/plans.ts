@@ -49,3 +49,10 @@ export const PRO_PLAN_KEY = "pro"
 
 // Step types only the Pro plan can run.
 export const PRO_NODE_TYPES: readonly string[] = ["agent"]
+
+// What the usage meter and the billing page show for an org.
+export type OrgUsage = { plan: Plan; limits: PlanLimits; runsToday: number }
+
+// Shown wherever a free org meets session replay (the API and the editor).
+export const REPLAY_LOCKED_MESSAGE =
+  "Session replay is part of the Pro plan. Upgrade to watch recordings of your runs."

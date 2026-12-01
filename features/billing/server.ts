@@ -3,7 +3,7 @@ import { and, count, eq, gte } from "drizzle-orm"
 import type { WorkflowGraph } from "@/features/workflows/nodes/workflow-graph"
 import { db } from "@/lib/db"
 import { workflowRuns } from "@/lib/db/schema"
-import { PLAN_LIMITS, type Plan, type PlanLimits } from "./plans"
+import { PLAN_LIMITS, type OrgUsage, type Plan, type PlanLimits } from "./plans"
 import {
   checkRun,
   devPlanOverride,
@@ -12,6 +12,7 @@ import {
   type RunCheck,
 } from "./rules"
 
+export type { OrgUsage } from "./plans"
 export type { RunCheck } from "./rules"
 
 // Plan checks that work without a signed-in user, so scheduled and webhook
@@ -144,8 +145,6 @@ export async function countRunsToday(orgId: string): Promise<number> {
     )
   return row?.value ?? 0
 }
-
-export type OrgUsage = { plan: Plan; limits: PlanLimits; runsToday: number }
 
 // What the usage meter and the billing page show.
 export async function getOrgUsage(orgId: string): Promise<OrgUsage> {
