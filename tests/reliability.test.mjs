@@ -63,6 +63,7 @@ test("retryDelayMs backs off, and waits as long as a rate limit asks", () => {
 test("maxAttempts retries page steps but never Start", () => {
   assert.equal(maxAttempts("act"), 3)
   assert.equal(maxAttempts("agent"), 2)
+  assert.equal(maxAttempts("transform"), 3)
   assert.equal(maxAttempts("start"), 1)
 })
 
@@ -158,4 +159,20 @@ test("runWithRetries waits for the delay the error kind calls for", async () => 
     beforeRetry: async () => {},
   })
   assert.deepEqual(waits, [5000])
+})
+
+test("every step type in the registry has an executor", async () => {
+  const { readFile } = await import("node:fs/promises")
+  const read = (path) => readFile(new URL(path, import.meta.url), "utf8")
+  const registry = await read("../features/workflows/nodes/nodes-registery.ts")
+  const executors = await read("../src/trigger/executors.ts")
+
+  const types = [...registry.matchAll(/^    type: "([a-z-]+)",$/gm)].map(
+    (match) => match[1]
+  )
+  assert.ok(types.includes("transform"))
+  const body = executors.slice(executors.indexOf("export const executors"))
+  for (const type of types) {
+    assert.match(body, new RegExp(`^  "?${type}"?: async`, "m"), type)
+  }
 })

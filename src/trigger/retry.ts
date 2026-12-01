@@ -46,6 +46,7 @@ const MAX_ATTEMPTS: Record<string, number> = {
   extract: 3,
   observe: 3,
   agent: 2,
+  transform: 3,
   "send-email": 2,
 }
 
@@ -60,6 +61,7 @@ const STEP_TIMEOUT_MS: Record<string, number> = {
   extract: 90_000,
   observe: 60_000,
   agent: 300_000,
+  transform: 60_000,
   "send-email": 20_000,
 }
 

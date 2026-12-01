@@ -5,6 +5,7 @@ import {
   Globe,
   Mail,
   MousePointerClick,
+  Sparkles,
   Table,
   WandSparkles,
   type LucideIcon,
@@ -162,6 +163,30 @@ export const nodeRegistry = {
       { key: "success", label: "Success" },
       { key: "url", label: "URL" },
     ],
+  },
+  transform: {
+    type: "transform",
+    kind: "action",
+    label: "AI Transform",
+    icon: Sparkles,
+    accent: "bg-fuchsia-500 text-white",
+    fields: [
+      {
+        key: "input",
+        label: "Input",
+        placeholder: "{{Extract 1.extraction}}",
+        required: true,
+        multiline: true,
+      },
+      {
+        key: "instruction",
+        label: "Instruction",
+        placeholder: "Summarize this in three bullet points",
+        required: true,
+        multiline: true,
+      },
+    ],
+    outputs: [{ key: "text", label: "Text" }],
   },
   "send-email": {
     type: "send-email",

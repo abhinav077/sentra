@@ -18,6 +18,7 @@
     "trigger:dev": "npx trigger.dev@4.5.9 dev"
   },
   "dependencies": {
+    "@ai-sdk/google": "^2.0.115",
     "@base-ui/react": "^1.6.0",
     "@browserbasehq/sdk": "^2.29.0",
     "@browserbasehq/stagehand": "^3.7.4",
@@ -33,6 +34,7 @@
     "@trigger.dev/react-hooks": "^4.5.9",
     "@trigger.dev/sdk": "^4.5.9",
     "@xyflow/react": "^12.11.2",
+    "ai": "^5.0.295",
     "chrome-devtools-mcp": "^1.6.0",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
