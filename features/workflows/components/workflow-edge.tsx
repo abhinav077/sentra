@@ -5,6 +5,8 @@ import {
   Position,
 } from "@xyflow/react"
 
+const MAX_OFFSET = 24
+
 // Leaves a node from its right-hand handle and enters the next one from its
 // left-hand handle, with rounded steps in between.
 export function WorkflowEdge({
@@ -17,6 +19,11 @@ export function WorkflowEdge({
   style,
   markerEnd,
 }: EdgeProps) {
+  // The stub out of each handle shrinks as the nodes get closer, so a short
+  // link stays short instead of looping out and back. Links that go
+  // backwards keep a full stub to route around the nodes.
+  const gap = targetX - sourceX
+  const offset = gap > 0 ? Math.min(MAX_OFFSET, gap / 2) : MAX_OFFSET
   const [path] = getSmoothStepPath({
     sourceX,
     sourceY,
@@ -24,8 +31,8 @@ export function WorkflowEdge({
     targetX,
     targetY,
     targetPosition: Position.Left,
-    borderRadius: 10,
-    offset: 24,
+    borderRadius: Math.min(10, Math.abs(targetY - sourceY) / 2, offset),
+    offset,
   })
 
   return (

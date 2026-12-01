@@ -161,7 +161,7 @@ function StepNodeComponent({ id, data, selected }: NodeProps<StepNodeType>) {
   return (
     <div
       className={cn(
-        "group/node relative max-w-80 min-w-55 rounded-(--radius) border-2 border-border bg-card text-card-foreground transition-colors",
+        "group/node relative w-65 rounded-(--radius) border-2 border-border bg-card text-card-foreground transition-colors",
         status === "running" && "border-blue-500",
         isFailed && "border-destructive",
         selected && "ring-2 ring-ring ring-offset-2 ring-offset-background"

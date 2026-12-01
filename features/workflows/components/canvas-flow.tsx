@@ -97,13 +97,24 @@ function useTidyUp() {
       columns.set(column, [...(columns.get(column) ?? []), node])
     }
 
-    const columnWidth = NODE_SIZE.width + 100
+    // Each column starts after the widest step of the one before it.
+    const columnX = new Map<number, number>()
+    let x = 0
+    for (const column of [...columns.keys()].sort((a, b) => a - b)) {
+      columnX.set(column, x)
+      const widest = Math.max(
+        ...columns
+          .get(column)!
+          .map((node) => node.measured?.width ?? NODE_SIZE.width)
+      )
+      x += widest + 100
+    }
     // One undo step for the whole rearrangement.
     room.batch(() => {
       for (const [column, members] of columns) {
         let y = 0
         for (const node of members) {
-          updateNode(node.id, { position: { x: column * columnWidth, y } })
+          updateNode(node.id, { position: { x: columnX.get(column)!, y } })
           y += (node.measured?.height ?? NODE_SIZE.height) + 48
         }
       }

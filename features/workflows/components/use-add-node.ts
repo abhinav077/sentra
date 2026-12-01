@@ -13,7 +13,8 @@ import {
 } from "@/features/workflows/nodes/nodes-registery"
 
 // Rough rendered size of a StepNode, used before React Flow has measured it.
-export const NODE_SIZE = { width: 220, height: 90 }
+// Every step is this wide (see step-nodes.tsx), so layouts never overlap.
+export const NODE_SIZE = { width: 260, height: 90 }
 const GAP = { x: 80, y: 40 }
 
 const escapeRegExp = (value: string) =>
