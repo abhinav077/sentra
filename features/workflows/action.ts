@@ -7,6 +7,7 @@ import { revalidatePath } from "next/cache"
 import { redirect } from "next/navigation"
 import { after } from "next/server"
 
+import { saveAutoVersion } from "@/features/versions/data"
 import { getLiveblocks } from "@/lib/liveblocks"
 import { rateLimit, rateLimitMessage } from "@/lib/rate-limit"
 import { classifyError } from "@/src/trigger/retry"
@@ -134,6 +135,14 @@ export async function runWorkflowAction(
   if (!started.ok) {
     return { ok: false, issues: [{ message: started.message }], limit: true }
   }
+
+  // Keep a version of what ran (unless the newest version is already this
+  // graph), after responding so Run isn't slowed.
+  after(() =>
+    saveAutoVersion({ orgId, workflowId, graph, createdBy: userId }).catch(
+      () => undefined
+    )
+  )
 
   return { ok: true, runId: started.runId }
 }

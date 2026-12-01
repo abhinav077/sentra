@@ -32,8 +32,9 @@ import type { WorkflowGraph } from "@/features/workflows/nodes/workflow-graph"
 
 // Replaces what is on the canvas with `next`, as a single undo step. Steps
 // that exist in both keep their node; when steps were added, removed or
-// rewired, everything is laid out again from left to right.
-function useApplyGraph() {
+// rewired, everything is laid out again from left to right (unless keepLayout
+// is set, which puts every step exactly where `next` has it).
+export function useApplyGraph() {
   const {
     getNodes,
     getEdges,
@@ -47,7 +48,7 @@ function useApplyGraph() {
   const room = useRoom()
 
   return useCallback(
-    async (next: WorkflowGraph) => {
+    async (next: WorkflowGraph, options?: { keepLayout?: boolean }) => {
       const nodes = getNodes()
       const edges = getEdges()
       const current = new Map(nodes.map((node) => [node.id, node]))
@@ -55,7 +56,8 @@ function useApplyGraph() {
       const nextEdgeIds = new Set(next.edges.map((edge) => edge.id))
       const currentEdgeIds = new Set(edges.map((edge) => edge.id))
 
-      const relayout = !sameStructure(toGraph(nodes, edges), next)
+      const relayout =
+        !options?.keepLayout && !sameStructure(toGraph(nodes, edges), next)
       const positions = relayout
         ? layoutColumns(
             next.nodes.map((node, index) => {
