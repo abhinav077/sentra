@@ -5,6 +5,7 @@ import { type Edge, useReactFlow, useStoreApi } from "@xyflow/react"
 import { useRoom } from "@liveblocks/react/suspense"
 import { toast } from "sonner"
 
+import { BRANCH_HANDLES, freeBranch } from "@/features/workflows/lib/execution"
 import { NODE_SIZE } from "@/features/workflows/lib/layout"
 import {
   nodeRegistry,
@@ -72,6 +73,9 @@ type AddNodeOptions = {
   // Connect this existing node's output to the new node, and place the new
   // node to its right.
   connectFrom?: string
+  // Which output of a Condition or a Loop to connect from ("true", "done",
+  // …). Without it, the first one that nothing is connected to yet.
+  sourceHandle?: string
   // Flow-space position for the new node's top-left corner.
   position?: { x: number; y: number }
 }
@@ -79,7 +83,7 @@ type AddNodeOptions = {
 // Adds a node of the given type. Without options it lands in a free spot near
 // the middle of the view.
 export function useAddNode() {
-  const { getNodes, getNode, addNodes, addEdges } = useReactFlow<
+  const { getNodes, getNode, getEdges, addNodes, addEdges } = useReactFlow<
     StepNodeType,
     Edge
   >()
@@ -108,10 +112,24 @@ export function useAddNode() {
           ? getNode(options.connectFrom)
           : undefined
 
+        // The output of a Condition or a Loop the new step connects from.
+        const branches = from ? BRANCH_HANDLES[from.data.type] : undefined
+        const sourceHandle =
+          from && branches
+            ? options.sourceHandle && branches.includes(options.sourceHandle)
+              ? options.sourceHandle
+              : freeBranch(getEdges(), from.id, from.data.type)
+            : undefined
+
         if (!start && from) {
           start = {
             x: from.position.x + size(from).width + GAP.x,
-            y: from.position.y,
+            // A step on a later output starts lower, so the two paths of a
+            // branch don't land on top of each other.
+            y:
+              from.position.y +
+              Math.max(branches?.indexOf(sourceHandle ?? "") ?? 0, 0) *
+                (NODE_SIZE.height + GAP.y),
           }
         }
 
@@ -148,12 +166,13 @@ export function useAddNode() {
             id: `${from.id}->${id}`,
             source: from.id,
             target: id,
+            ...(sourceHandle ? { sourceHandle } : {}),
             type: "workflow",
           })
         }
 
         return id
       }),
-    [addEdges, addNodes, getNode, getNodes, room, store]
+    [addEdges, addNodes, getEdges, getNode, getNodes, room, store]
   )
 }

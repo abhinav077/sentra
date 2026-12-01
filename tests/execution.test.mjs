@@ -30,12 +30,12 @@ test("execution order follows edges from the trigger and skips orphans", () => {
   assert.deepEqual(getExecutionOrder(graph), ["start", "a", "b", "c"])
 })
 
-test("execution order rejects loops", () => {
+test("execution order rejects connections that go in a circle", () => {
   const graph = {
     nodes: [node("start", "trigger"), node("a"), node("b")],
     edges: [edge("start", "a"), edge("a", "b"), edge("b", "a")],
   }
-  assert.throws(() => getExecutionOrder(graph), /loop/)
+  assert.throws(() => getExecutionOrder(graph), /circle/)
 })
 
 test("ancestors include every upstream node", () => {

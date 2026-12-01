@@ -1,6 +1,6 @@
-import { nodeRegistry } from "../nodes/nodes-registery"
+import { nodeRegistry, type NodeDefinition } from "../nodes/nodes-registery"
 import type { WorkflowGraph } from "../nodes/workflow-graph"
-import { findTrigger, getExecutionOrder } from "./execution"
+import { checkControlFlow, findTrigger, getExecutionOrder } from "./execution"
 
 export type ValidationIssue = {
   nodeId?: string
@@ -8,7 +8,8 @@ export type ValidationIssue = {
 }
 
 // Checks a graph is runnable: one trigger, at least one connected action, no
-// loops, and every required field filled in on the nodes that will run.
+// connections that go in a circle, Loop steps wired so their body is clear,
+// and every required field filled in on the nodes that will run.
 export function validateWorkflow(graph: WorkflowGraph): ValidationIssue[] {
   const triggers = graph.nodes.filter((node) => node.data.kind === "trigger")
   if (triggers.length === 0) {
@@ -35,13 +36,13 @@ export function validateWorkflow(graph: WorkflowGraph): ValidationIssue[] {
     ]
   }
 
-  const issues: ValidationIssue[] = []
+  const issues: ValidationIssue[] = checkControlFlow(graph)
   const nodesById = new Map(graph.nodes.map((node) => [node.id, node]))
 
   for (const id of order) {
     const node = nodesById.get(id)
     if (!node) continue
-    const def = nodeRegistry[node.data.type]
+    const def: NodeDefinition | undefined = nodeRegistry[node.data.type]
     if (!def) {
       issues.push({ nodeId: id, message: `Unknown node "${node.data.title}".` })
       continue

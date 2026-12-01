@@ -14,6 +14,7 @@ import { getAiModel, toTokenUsage } from "@/lib/ai"
 import { countCacheHit, getCachedActions, saveCachedActions } from "./run-store"
 import { StepInputError } from "./retry"
 import { stepCacheKey } from "./step-cache"
+import { stepExecutors } from "./step-executors"
 
 // One function per node type in features/workflows/nodes/nodes-registery.ts.
 // Each receives the node's field values (with {{references}} already resolved)
@@ -33,9 +34,13 @@ export type ExecutorContext = {
   // Adds details to the step's state: its cache status, or the AI tokens of
   // a step that doesn't use the browser.
   note: (details: Pick<StepState, "cache" | "usage">) => void
+  // Keeps a JPEG as the step's screenshot (the one the console shows).
+  saveScreenshot: (jpeg: Buffer) => Promise<void>
 }
 
-type Executor = (ctx: ExecutorContext) => Promise<Record<string, unknown>>
+export type Executor = (
+  ctx: ExecutorContext
+) => Promise<Record<string, unknown>>
 
 function required(values: Record<string, string>, key: string, label: string) {
   const value = values[key]?.trim()
@@ -314,6 +319,9 @@ export const executors: Record<string, Executor> = {
     if (error) throw new Error(error.message)
     return { id: data?.id ?? null }
   },
+
+  // HTTP Request, Condition, Wait, Screenshot, Slack, Discord, Google Sheets.
+  ...stepExecutors,
 }
 
 // Run before a failed page step is retried. Waits for the page to finish

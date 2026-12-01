@@ -16,6 +16,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip"
+import type { StepState } from "@/features/workflows/lib/execution"
 import { parseExtractFields } from "@/features/workflows/lib/extract-fields"
 import { parseRunInputs } from "@/features/workflows/lib/run-inputs"
 import {
@@ -32,10 +33,16 @@ import { findFreePosition, nextTitle } from "./use-add-node"
 // The handle element is a large, invisible hit area; the visible bar is drawn
 // by its ::after pseudo-element on the outer side (where React Flow attaches
 // the edge) and grows on hover.
-const handleBase =
-  "h-9! w-5! min-w-0! rounded-none! border-0! bg-transparent! after:absolute after:top-1/2 after:h-3.5 after:w-1.5 after:-translate-y-1/2 after:bg-border after:transition-all hover:after:h-5 hover:after:w-2 hover:after:bg-primary"
+const handleShape =
+  "w-5! min-w-0! rounded-none! border-0! bg-transparent! after:absolute after:top-1/2 after:h-3.5 after:w-1.5 after:-translate-y-1/2 after:bg-border after:transition-all hover:after:h-5 hover:after:w-2 hover:after:bg-primary"
+const handleBase = `h-9! ${handleShape}`
 const targetHandleClass = `${handleBase} after:left-0 after:rounded-l-xs`
 const sourceHandleClass = `${handleBase} after:right-0 after:rounded-r-xs`
+// One per output of a step that branches. They sit in rows a little shorter
+// than a single handle, so their hit areas don't overlap.
+const branchHandleClass = `h-7! ${handleShape} after:right-0 after:rounded-r-xs`
+const addNextClass =
+  "nodrag nopan absolute top-1/2 -right-10 flex size-6 -translate-y-1/2 items-center justify-center rounded-full border bg-background text-muted-foreground opacity-0 shadow-sm transition-opacity group-hover/node:opacity-100 hover:border-primary hover:text-primary focus-visible:opacity-100"
 
 function StepIcon({
   def,
@@ -76,10 +83,25 @@ function fieldSummary(field: NodeField, value: string | undefined) {
       .map((item) => item.name)
       .join(", ")
   }
+  // A webhook URL or an API key isn't shown on the canvas.
+  if (field.secret) return value ? "••••••••" : ""
+  if (field.input === "select") {
+    // Nothing chosen yet means the first option, as in the Editor.
+    const option =
+      field.options?.find((item) => item.value === value) ?? field.options?.[0]
+    return option?.label ?? value ?? ""
+  }
   if (field.input !== "fields") return value ?? ""
   return parseExtractFields(value)
     .map((item) => item.name)
     .join(", ")
+}
+
+// The output a finished Condition or Loop step went on from.
+function takenBranch(type: string, step: StepState | undefined) {
+  if (step?.status !== "success") return undefined
+  if (type === "condition") return step.output?.result ? "true" : "false"
+  return type === "loop" ? "done" : undefined
 }
 
 function NodeActions({ id }: { id: string }) {
@@ -155,15 +177,22 @@ function StepNodeComponent({ id, data, selected }: NodeProps<StepNodeType>) {
   const def: NodeDefinition | undefined = nodeRegistry[type]
   const { getStep, hasIssue } = useRun()
   const openQuickAdd = useQuickAdd()
-  const status = getStep(id)?.status
+  const step = getStep(id)
+  const status = step?.status
 
   if (!def) return null
 
   // A trigger starts the flow and takes no input, so it has no target handle.
   const hasTarget = kind !== "trigger"
   const isFailed = status === "failed" || hasIssue(id)
+  const taken = takenBranch(type, step)
 
-  const handleAddNext = (event: React.MouseEvent<HTMLButtonElement>) => {
+  // Opens the menu to add a step after this one. A step that branches says
+  // which of its outputs the new step hangs off.
+  const handleAddNext = (
+    event: React.MouseEvent<HTMLButtonElement>,
+    sourceHandle?: string
+  ) => {
     event.stopPropagation()
     const root = event.currentTarget.closest("[data-quick-add-root]")
     const button = event.currentTarget.getBoundingClientRect()
@@ -171,6 +200,7 @@ function StepNodeComponent({ id, data, selected }: NodeProps<StepNodeType>) {
     openQuickAdd({
       anchor: { x: button.right - origin.left + 4, y: button.top - origin.top },
       connectFrom: id,
+      sourceHandle,
     })
   }
 
@@ -198,6 +228,14 @@ function StepNodeComponent({ id, data, selected }: NodeProps<StepNodeType>) {
       <div className="flex items-center gap-2.5 px-3 py-2.5">
         <StepIcon def={def} status={status} />
         <span className="truncate text-sm font-semibold">{title}</span>
+        {status === "running" && step?.progress && (
+          <span
+            className="ml-auto shrink-0 text-xs text-muted-foreground tabular-nums"
+            title="The item the loop is on"
+          >
+            {step.progress.pass} / {step.progress.total}
+          </span>
+        )}
       </div>
 
       {def.fields.length > 0 && (
@@ -226,22 +264,57 @@ function StepNodeComponent({ id, data, selected }: NodeProps<StepNodeType>) {
         </div>
       )}
 
-      <Handle
-        type="source"
-        position={Position.Right}
-        className={sourceHandleClass}
-      />
+      {def.branches ? (
+        // A Condition or a Loop: one labelled output per row, each with its
+        // own handle and quick-add button.
+        <div className="flex flex-col border-t border-border py-1">
+          {def.branches.map((branch) => (
+            <div
+              key={branch.id}
+              className={cn(
+                "relative flex h-7 items-center justify-end pr-4 pl-3 text-xs font-medium text-muted-foreground",
+                taken === branch.id && "text-foreground"
+              )}
+            >
+              {branch.label}
+              <Handle
+                type="source"
+                id={branch.id}
+                position={Position.Right}
+                className={branchHandleClass}
+              />
+              <button
+                type="button"
+                aria-label={`Add a step to "${branch.label}"`}
+                title={`Add a step to "${branch.label}"`}
+                onClick={(event) => handleAddNext(event, branch.id)}
+                className={addNextClass}
+              >
+                <Plus className="size-3.5" />
+              </button>
+            </div>
+          ))}
+        </div>
+      ) : (
+        <>
+          <Handle
+            type="source"
+            position={Position.Right}
+            className={sourceHandleClass}
+          />
 
-      {/* Quick add: appears on hover, next to the output handle. */}
-      <button
-        type="button"
-        aria-label="Add a connected step"
-        title="Add a connected step"
-        onClick={handleAddNext}
-        className="nodrag nopan absolute top-1/2 -right-10 flex size-6 -translate-y-1/2 items-center justify-center rounded-full border bg-background text-muted-foreground opacity-0 shadow-sm transition-opacity group-hover/node:opacity-100 hover:border-primary hover:text-primary focus-visible:opacity-100"
-      >
-        <Plus className="size-3.5" />
-      </button>
+          {/* Quick add: appears on hover, next to the output handle. */}
+          <button
+            type="button"
+            aria-label="Add a connected step"
+            title="Add a connected step"
+            onClick={handleAddNext}
+            className={addNextClass}
+          >
+            <Plus className="size-3.5" />
+          </button>
+        </>
+      )}
     </div>
   )
 }

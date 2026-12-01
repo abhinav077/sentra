@@ -48,11 +48,20 @@ const MAX_ATTEMPTS: Record<string, number> = {
   agent: 2,
   transform: 3,
   "send-email": 2,
+  // Only a GET is tried again (see the executor); a POST might run twice.
+  "http-request": 3,
+  screenshot: 2,
+  slack: 2,
+  discord: 2,
+  "google-sheets": 2,
 }
 
 export function maxAttempts(type: string) {
   return MAX_ATTEMPTS[type] ?? 1
 }
+
+// The longest a Wait step may pause.
+export const MAX_WAIT_SECONDS = 300
 
 // The longest one attempt of each step type may take.
 const STEP_TIMEOUT_MS: Record<string, number> = {
@@ -63,6 +72,14 @@ const STEP_TIMEOUT_MS: Record<string, number> = {
   agent: 300_000,
   transform: 60_000,
   "send-email": 20_000,
+  "http-request": 30_000,
+  condition: 5000,
+  wait: (MAX_WAIT_SECONDS + 10) * 1000,
+  screenshot: 45_000,
+  slack: 20_000,
+  // A long message goes out in up to five parts.
+  discord: 40_000,
+  "google-sheets": 45_000,
 }
 
 export function stepTimeoutMs(type: string) {

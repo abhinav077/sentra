@@ -287,6 +287,7 @@ export async function generateWorkflowAction(
 
   try {
     const proposal = await proposeWorkflow(text, graph)
+    if ("message" in proposal) return { ok: false, message: proposal.message }
     if ("issues" in proposal) {
       console.warn("AI builder: unusable proposal", proposal.issues)
       return {

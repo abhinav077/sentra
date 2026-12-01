@@ -382,3 +382,194 @@ test("layout puts steps in columns by depth and stacks siblings", () => {
   assert.equal(estimateNodeHeight(0), 50)
   assert.equal(estimateNodeHeight(2), 106)
 })
+
+// The steps added after the first eight: a select, a secret, and the two
+// that branch.
+const moreCatalog = {
+  ...catalog,
+  "http-request": {
+    kind: "action",
+    label: "HTTP Request",
+    description: "",
+    fields: [
+      {
+        key: "method",
+        label: "Method",
+        input: "select",
+        options: ["GET", "POST"],
+      },
+      { key: "url", label: "URL", required: true },
+      { key: "headers", label: "Headers", secret: true },
+    ],
+    outputs: [
+      { key: "status", label: "Status" },
+      { key: "body", label: "Body" },
+    ],
+  },
+  slack: {
+    kind: "action",
+    label: "Send to Slack",
+    description: "",
+    fields: [
+      { key: "webhookUrl", label: "Webhook URL", required: true, secret: true },
+      { key: "message", label: "Message", required: true },
+    ],
+    outputs: [{ key: "ok", label: "Sent" }],
+  },
+  condition: {
+    kind: "action",
+    label: "Condition",
+    description: "",
+    fields: [{ key: "left", label: "Value", required: true }],
+    outputs: [{ key: "result", label: "Result" }],
+    branches: true,
+  },
+}
+const buildMore = (steps, current = starter) => {
+  counter = 0
+  return buildGraph({
+    steps,
+    catalog: moreCatalog,
+    current,
+    newId: () => `new-${++counter}`,
+  })
+}
+
+test("the new steps are built, with a select held to its options", () => {
+  const steps = [
+    {
+      id: "n1",
+      type: "http-request",
+      title: "Get rates",
+      after: ["start"],
+      values: { method: "POST", url: "https://api.test/rates" },
+    },
+    {
+      id: "n2",
+      type: "slack",
+      title: "Tell the team",
+      after: ["n1"],
+      values: {
+        webhookUrl: "https://hooks.slack.com/services/YOUR/WEBHOOK/URL",
+        message: "Rates: {{Get rates.body}}",
+      },
+    },
+  ]
+  const { graph, issues } = buildMore(steps)
+  assert.deepEqual(issues, [])
+  assert.deepEqual(graph.nodes[1].data.values, {
+    method: "POST",
+    url: "https://api.test/rates",
+  })
+  assert.equal(graph.nodes[2].data.type, "slack")
+
+  const wrong = buildMore([
+    { ...steps[0], values: { ...steps[0].values, method: "FETCH" } },
+  ])
+  assert.match(
+    wrong.issues.join("\n"),
+    /"Get rates": method must be one of GET, POST, not "FETCH"/
+  )
+})
+
+test("the AI is shown a mask instead of a secret, and the step keeps its value", async () => {
+  const { SECRET_MASK } =
+    await import("../features/workflows/lib/ai-workflow.ts")
+  const secretUrl = "https://hooks.slack.com/services/T1/B1/real-secret"
+  const current = {
+    nodes: [
+      node("trigger-1", "start", "Start"),
+      node("uuid-http", "http-request", "Get rates", {
+        url: "https://api.test/rates",
+        headers: "Authorization: Bearer real-key",
+      }),
+      node("uuid-slack", "slack", "Tell the team", {
+        webhookUrl: secretUrl,
+        message: "old",
+      }),
+    ],
+    edges: [
+      { id: "e1", source: "trigger-1", target: "uuid-http", type: "workflow" },
+      { id: "e2", source: "uuid-http", target: "uuid-slack", type: "workflow" },
+    ],
+  }
+  const { steps } = describeGraph(current, moreCatalog)
+  assert.doesNotMatch(JSON.stringify(steps), /real-secret|real-key/)
+  assert.equal(steps[0].values.headers, SECRET_MASK)
+  assert.equal(steps[1].values.webhookUrl, SECRET_MASK)
+
+  // The AI copies the masks back and changes the message.
+  const edited = buildMore(
+    [steps[0], { ...steps[1], values: { ...steps[1].values, message: "new" } }],
+    current
+  )
+  assert.deepEqual(edited.issues, [])
+  assert.deepEqual(edited.graph.nodes[1].data.values, {
+    url: "https://api.test/rates",
+    headers: "Authorization: Bearer real-key",
+  })
+  assert.deepEqual(edited.graph.nodes[2].data.values, {
+    webhookUrl: secretUrl,
+    message: "new",
+  })
+  assert.deepEqual(edited.change, { added: 0, changed: 1, removed: 0 })
+
+  // A mask on a new step stands for nothing.
+  const invented = buildMore([
+    {
+      id: "n1",
+      type: "slack",
+      title: "Post",
+      after: ["start"],
+      values: { webhookUrl: SECRET_MASK, message: "hi" },
+    },
+  ])
+  assert.match(
+    invented.issues.join("\n"),
+    /Webhook URL \(webhookUrl\) is required/
+  )
+})
+
+test("the AI can't add a Condition or a Loop, or edit a workflow that has one", async () => {
+  const { hasBranches } =
+    await import("../features/workflows/lib/ai-workflow.ts")
+  const { issues } = buildMore([
+    {
+      id: "n1",
+      type: "condition",
+      title: "Check",
+      after: ["start"],
+      values: { left: "1" },
+    },
+  ])
+  assert.match(issues.join("\n"), /"condition" is not a step type/)
+  assert.doesNotMatch(issues.join("\n"), /Use one of:.*condition/)
+
+  assert.equal(hasBranches(starter, moreCatalog), false)
+  assert.equal(
+    hasBranches(
+      { nodes: [...starter.nodes, node("c", "condition", "Check")], edges: [] },
+      moreCatalog
+    ),
+    true
+  )
+})
+
+test("the builder offers the new steps to the AI but not the ones that branch", async () => {
+  const { readFile } = await import("node:fs/promises")
+  const read = (path) => readFile(new URL(path, import.meta.url), "utf8")
+  const ai = await read("../features/workflows/ai.ts")
+  const registry = await read("../features/workflows/nodes/nodes-registery.ts")
+
+  assert.match(ai, /kind === "action" && !nodeCatalog\[type\]\.branches/)
+  assert.match(ai, /if \(hasBranches\(current, nodeCatalog\)\)/)
+  assert.match(ai, /z\.union\(stepSchemas\)/)
+  assert.match(ai, /maxOutputTokens: 4000/)
+  // Only the Condition and the Loop have more than one output.
+  const branching = [
+    ...registry.matchAll(/^ {4}type: "([a-z-]+)",[\s\S]*?^ {2}\},$/gm),
+  ]
+    .filter((match) => /^ {4}branches: \[/m.test(match[0]))
+    .map((match) => match[1])
+  assert.deepEqual(branching, ["condition", "loop"])
+})
