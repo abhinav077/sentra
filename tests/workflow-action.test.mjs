@@ -30,9 +30,9 @@ test("workflow action creates an org workflow and redirects to it", async () => 
 test("run workflow action returns a scoped realtime handle", async () => {
   const action = await readFile(actionPath, "utf8")
 
-  assert.match(action, /import \{ tasks \} from "@trigger\.dev\/sdk"/)
+  assert.match(action, /import \{ runs, tasks \} from "@trigger\.dev\/sdk"/)
   assert.match(
     action,
-    /export async function runWorkflowAction\(\) \{[\s\S]*?const handle = await tasks\.trigger<typeof helloWorldTask>\("hello-world", \{\}\)[\s\S]*?return \{\s*runId: handle\.id,\s*publicAccessToken: handle\.publicAccessToken,\s*\}/
+    /export async function runWorkflowAction\([\s\S]*?validateWorkflow\(graph\)[\s\S]*?const handle = await tasks\.trigger<typeof runWorkflowTask>\(\s*"run-workflow"[\s\S]*?return \{\s*ok: true,\s*runId: handle\.id,\s*publicAccessToken: handle\.publicAccessToken,\s*\}/
   )
 })

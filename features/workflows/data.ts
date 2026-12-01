@@ -39,3 +39,10 @@ export function updateWorkflowGraph(
     .set({ graph, updatedAt: new Date() })
     .where(and(eq(workflows.orgId, orgId), eq(workflows.id, id)))
 }
+
+export function deleteWorkflow(orgId: string, id: string) {
+  return db
+    .delete(workflows)
+    .where(and(eq(workflows.orgId, orgId), eq(workflows.id, id)))
+    .returning({ id: workflows.id })
+}
