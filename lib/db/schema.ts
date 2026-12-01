@@ -1,3 +1,4 @@
+import type { Action } from "@browserbasehq/stagehand"
 import {
   doublePrecision,
   index,
@@ -72,3 +73,28 @@ export const runScreenshots = pgTable(
   },
   (table) => [primaryKey({ columns: [table.runId, table.nodeId] })]
 )
+
+// What an Act step resolved to (selector, method, arguments), so later runs can
+// replay it without the AI. Keyed by the resolved instruction and the page it
+// ran on, so editing the instruction or landing elsewhere starts fresh. A
+// replay that breaks is repaired by the AI and written back ("healed").
+export const stepCache = pgTable(
+  "step_cache",
+  {
+    workflowId: uuid("workflow_id")
+      .notNull()
+      .references(() => workflows.id, { onDelete: "cascade" }),
+    nodeId: text("node_id").notNull(),
+    cacheKey: text("cache_key").notNull(),
+    actions: jsonb("actions").$type<Action[]>().notNull(),
+    hits: integer("hits").notNull().default(0),
+    heals: integer("heals").notNull().default(0),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+    updatedAt: timestamp("updated_at").defaultNow().notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.workflowId, table.nodeId, table.cacheKey] }),
+  ]
+)
+
+export type StepCacheEntry = typeof stepCache.$inferSelect
