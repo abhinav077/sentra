@@ -1,13 +1,28 @@
-import type { Stagehand } from "@browserbasehq/stagehand"
+import type { Action, Stagehand } from "@browserbasehq/stagehand"
+import { logger } from "@trigger.dev/sdk"
 import { Resend } from "resend"
+
+import type { StepState } from "@/features/workflows/lib/execution"
+import {
+  countCacheHit,
+  getCachedActions,
+  saveCachedActions,
+} from "./run-store"
+import { stepCacheKey } from "./step-cache"
 
 // One function per node type in features/workflows/nodes/nodes-registery.ts.
 // Each receives the node's field values (with {{references}} already resolved)
 // and returns the node's outputs.
 
 export type ExecutorContext = {
+  workflowId: string
+  nodeId: string
   values: Record<string, string>
   getStagehand: () => Promise<Stagehand>
+  // Whether an Act step may replay its cached action (false on retries).
+  useCache: boolean
+  // Adds details to the step's state (e.g. its cache status).
+  note: (details: Pick<StepState, "cache">) => void
 }
 
 type Executor = (ctx: ExecutorContext) => Promise<Record<string, unknown>>
@@ -39,6 +54,31 @@ function normalizeUrl(raw: string) {
   return url.toString()
 }
 
+// Replays cached actions without the AI. If an action's element has changed,
+// Stagehand asks the AI for a new one ("self-heal"), which shows up as a
+// different selector in the result.
+async function replayActions(stagehand: Stagehand, cached: Action[]) {
+  const actions: Action[] = []
+  let healed = false
+  let message = ""
+  for (const action of cached) {
+    try {
+      const result = await stagehand.act(action)
+      if (!result.success) return { ok: false as const, message: result.message }
+      const resolved = result.actions[0] ?? action
+      if (resolved.selector !== action.selector) healed = true
+      actions.push({ ...action, selector: resolved.selector })
+      message = result.message
+    } catch (error) {
+      return {
+        ok: false as const,
+        message: error instanceof Error ? error.message : String(error),
+      }
+    }
+  }
+  return { ok: true as const, actions, healed, message }
+}
+
 export const executors: Record<string, Executor> = {
   start: async () => ({ startedAt: new Date().toISOString() }),
 
@@ -51,11 +91,50 @@ export const executors: Record<string, Executor> = {
     return { url: page.url(), title: await page.title() }
   },
 
-  act: async ({ values, getStagehand }) => {
+  act: async ({ workflowId, nodeId, values, getStagehand, useCache, note }) => {
     const instruction = required(values, "instruction", "Instruction")
     const stagehand = await getStagehand()
+    const target = {
+      workflowId,
+      nodeId,
+      cacheKey: stepCacheKey(instruction, await currentUrl(stagehand)),
+    }
+
+    const cached = useCache
+      ? await getCachedActions(target).catch((error) => {
+          logger.warn("Could not read the step cache", { error: String(error) })
+          return undefined
+        })
+      : undefined
+
+    if (cached?.length) {
+      const replay = await replayActions(stagehand, cached)
+      if (replay.ok) {
+        note({ cache: replay.healed ? "healed" : "hit" })
+        await (replay.healed
+          ? saveCachedActions(target, replay.actions, true)
+          : countCacheHit(target)
+        ).catch(() => undefined)
+        return {
+          message: replay.message,
+          success: true,
+          url: await currentUrl(stagehand),
+        }
+      }
+      logger.warn("The cached action no longer works; asking the AI", {
+        error: replay.message,
+      })
+    }
+
     const result = await stagehand.act(instruction)
     if (!result.success) throw new Error(result.message || "Action failed")
+    if (result.actions.length) {
+      await saveCachedActions(target, result.actions, !!cached).catch(
+        (error) =>
+          logger.warn("Could not save the step cache", { error: String(error) })
+      )
+    }
+    note({ cache: cached ? "healed" : "miss" })
     return {
       message: result.message,
       success: result.success,

@@ -1,8 +1,10 @@
-import { eq } from "drizzle-orm"
+import type { Action } from "@browserbasehq/stagehand"
+import { and, eq, sql } from "drizzle-orm"
 
 import { db } from "@/lib/db"
 import {
   runScreenshots,
+  stepCache,
   workflowRuns,
   type WorkflowRunStatus,
 } from "@/lib/db/schema"
@@ -70,4 +72,50 @@ export async function finishRunRow(
       finishedAt: new Date(),
     })
     .where(eq(workflowRuns.id, runId))
+}
+
+// Step cache: what an Act step resolved to, replayed without the AI.
+
+type CacheTarget = { workflowId: string; nodeId: string; cacheKey: string }
+
+function cacheWhere({ workflowId, nodeId, cacheKey }: CacheTarget) {
+  return and(
+    eq(stepCache.workflowId, workflowId),
+    eq(stepCache.nodeId, nodeId),
+    eq(stepCache.cacheKey, cacheKey)
+  )
+}
+
+export async function getCachedActions(target: CacheTarget) {
+  const [row] = await db
+    .select({ actions: stepCache.actions })
+    .from(stepCache)
+    .where(cacheWhere(target))
+    .limit(1)
+  return row?.actions
+}
+
+export async function saveCachedActions(
+  target: CacheTarget,
+  actions: Action[],
+  healed: boolean
+) {
+  await db
+    .insert(stepCache)
+    .values({ ...target, actions })
+    .onConflictDoUpdate({
+      target: [stepCache.workflowId, stepCache.nodeId, stepCache.cacheKey],
+      set: {
+        actions,
+        updatedAt: new Date(),
+        ...(healed ? { heals: sql`${stepCache.heals} + 1` } : {}),
+      },
+    })
+}
+
+export async function countCacheHit(target: CacheTarget) {
+  await db
+    .update(stepCache)
+    .set({ hits: sql`${stepCache.hits} + 1` })
+    .where(cacheWhere(target))
 }

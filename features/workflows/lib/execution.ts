@@ -23,7 +23,13 @@ export type StepState = {
   // A screenshot of the page after the step, served by
   // /api/runs/<runId>/screenshots/<nodeId>.
   hasScreenshot?: boolean
+  // Act steps: "miss" = resolved by the AI and cached, "hit" = replayed from
+  // the cache without the AI, "healed" = the cached action broke and the AI
+  // repaired it.
+  cache?: StepCacheStatus
 }
+
+export type StepCacheStatus = "miss" | "hit" | "healed"
 
 export type BrowserInfo = {
   provider: "browserbase" | "local"

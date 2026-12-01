@@ -183,7 +183,14 @@ export const runWorkflowTask = task({
             ])
           )
 
-          const output = await executor({ values, getStagehand })
+          const output = await executor({
+            workflowId,
+            nodeId: id,
+            values,
+            getStagehand,
+            useCache: true,
+            note: (details) => Object.assign(step, details),
+          })
           outputsByTitle.set(node.data.title, output)
           step.status = "success"
           step.output = output
