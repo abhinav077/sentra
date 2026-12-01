@@ -11,13 +11,22 @@ import {
   type TokenUsage,
 } from "@/features/workflows/lib/execution"
 import { createStagehand, getBrowserProvider } from "./browser"
-import { executors } from "./executors"
+import { executors, recoverPage } from "./executors"
+import {
+  maxAttempts,
+  runWithRetries,
+  StepInputError,
+  stepTimeoutMs,
+} from "./retry"
 import {
   ensureRunRow,
   finishRunRow,
   saveScreenshot,
   setRunBrowser,
 } from "./run-store"
+
+// Steps whose failures are often caused by something covering the page.
+const RECOVERABLE_STEPS = new Set(["act", "extract", "observe"])
 
 const BROWSER_STEPS = new Set([
   "open-url",
@@ -174,7 +183,7 @@ export const runWorkflowTask = task({
 
         try {
           if (!executor)
-            throw new Error(`Unknown node type "${node.data.type}"`)
+            throw new StepInputError(`Unknown node type "${node.data.type}"`)
 
           const values = Object.fromEntries(
             Object.entries(node.data.values ?? {}).map(([key, value]) => [
@@ -183,13 +192,43 @@ export const runWorkflowTask = task({
             ])
           )
 
-          const output = await executor({
-            workflowId,
-            nodeId: id,
-            values,
-            getStagehand,
-            useCache: true,
-            note: (details) => Object.assign(step, details),
+          const type = node.data.type
+          const timeoutMs = stepTimeoutMs(type)
+          const output = await runWithRetries({
+            attempts: maxAttempts(type),
+            timeoutMs,
+            label: node.data.title,
+            // Only the first attempt replays the cache; a retry asks the AI.
+            attempt: (number) =>
+              executor({
+                workflowId,
+                nodeId: id,
+                values,
+                getStagehand,
+                useCache: number === 1,
+                timeoutMs,
+                note: (details) => Object.assign(step, details),
+              }),
+            beforeRetry: async ({ failed, kind, failure, delayMs }) => {
+              step.retries = [...(step.retries ?? []), failure]
+              publish(state)
+              logger.warn(`${node.data.title} failed, retrying`, {
+                attempt: failed,
+                kind,
+                error: failure.error,
+                waitMs: delayMs,
+              })
+              // Only look for a popup when the page may be the problem. A
+              // rate limit or a busy AI provider isn't, and checking the page
+              // would spend another AI request.
+              if (
+                live.stagehand &&
+                (kind === "transient" || kind === "timeout") &&
+                RECOVERABLE_STEPS.has(type)
+              ) {
+                await recoverPage(live.stagehand, values.instruction ?? "")
+              }
+            },
           })
           outputsByTitle.set(node.data.title, output)
           step.status = "success"

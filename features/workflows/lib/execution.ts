@@ -27,7 +27,11 @@ export type StepState = {
   // the cache without the AI, "healed" = the cached action broke and the AI
   // repaired it.
   cache?: StepCacheStatus
+  // Earlier attempts that failed before the step was tried again.
+  retries?: StepRetry[]
 }
+
+export type StepRetry = { error: string; durationMs: number }
 
 export type StepCacheStatus = "miss" | "hit" | "healed"
 
