@@ -203,3 +203,36 @@ test("only the run reads the password column", () => {
     assert.doesNotMatch(source, /getLoginForRun|decryptSecret/, file)
   }
 })
+
+// The Log in step types the password itself. These fail if it starts handing
+// it to an AI call, caching it, or putting the page's own error into a message.
+test("the Log in step keeps the password away from the AI and the cache", () => {
+  const step = readFileSync(
+    new URL("../src/trigger/login.ts", import.meta.url),
+    "utf8"
+  )
+  assert.doesNotMatch(step, /variables\s*:/)
+  assert.doesNotMatch(step, /\.(act|extract|agent)\(/)
+  assert.doesNotMatch(step, /step-cache|saveCachedActions|run-store/)
+  // The one AI call takes a fixed instruction, and comes before any typing.
+  assert.equal(step.match(/stagehand\.observe\(/g)?.length, 1)
+  assert.ok(
+    step.indexOf("form = await askAi()") <
+      step.indexOf('fill(page, form.password, password, "password")')
+  )
+  // Only names and the site go to the run log.
+  assert.equal(step.match(/logger\.\w+\(/g)?.length, 2)
+  assert.match(
+    step,
+    /logger\.info\("Signing in with a saved login", \{\s*login: saved\.name,\s*site,\s*keptSession: [^\n]+\n {2}\}\)/
+  )
+
+  const executors = readFileSync(
+    new URL("../src/trigger/executors.ts", import.meta.url),
+    "utf8"
+  )
+  assert.match(
+    executors,
+    /"open-url": async[\s\S]*?\n {2}\},\n\n {2}login: async/
+  )
+})

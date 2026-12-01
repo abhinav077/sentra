@@ -11,6 +11,7 @@ import {
   type ExtractFieldType,
 } from "@/features/workflows/lib/extract-fields"
 import { getAiModel, toTokenUsage } from "@/lib/ai"
+import { logIn } from "./login"
 import { countCacheHit, getCachedActions, saveCachedActions } from "./run-store"
 import { StepInputError } from "./retry"
 import { stepCacheKey } from "./step-cache"
@@ -21,6 +22,7 @@ import { stepCacheKey } from "./step-cache"
 
 export type ExecutorContext = {
   workflowId: string
+  orgId: string
   nodeId: string
   values: Record<string, string>
   // The values the run was started with (see the Start step).
@@ -139,6 +141,8 @@ export const executors: Record<string, Executor> = {
     }
     return { url: page.url(), title: await page.title() }
   },
+
+  login: async (ctx) => logIn(ctx),
 
   act: async ({
     workflowId,

@@ -24,6 +24,7 @@ import {
   type StepNodeType,
 } from "@/features/workflows/nodes/nodes-registery"
 import { cn } from "@/lib/utils"
+import { SavedLoginName } from "./login-input"
 import { useQuickAdd } from "./quick-add"
 import { useRun } from "./run-context"
 import { findFreePosition, nextTitle } from "./use-add-node"
@@ -212,7 +213,11 @@ function StepNodeComponent({ id, data, selected }: NodeProps<StepNodeType>) {
                     !summary && "text-muted-foreground/60 italic"
                   )}
                 >
-                  {summary || "Not set"}
+                  {field.input === "login" ? (
+                    <SavedLoginName id={values[field.key]} />
+                  ) : (
+                    summary || "Not set"
+                  )}
                 </span>
               </div>
             )

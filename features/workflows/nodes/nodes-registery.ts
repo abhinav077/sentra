@@ -5,6 +5,7 @@ import {
   Bot,
   Eye,
   Globe,
+  LogIn,
   Mail,
   MousePointerClick,
   Sparkles,
@@ -92,6 +93,32 @@ export const nodeRegistry = {
     outputs: [
       { key: "url", label: "URL" },
       { key: "title", label: "Title" },
+    ],
+  },
+  login: {
+    type: "login",
+    kind: "action",
+    label: "Log in",
+    description:
+      "Signs in to a site with one of your saved logins, and stays signed in between runs. Put it before the steps that need the account.",
+    icon: LogIn,
+    accent: "bg-teal-600 text-white",
+    fields: [
+      {
+        key: "login",
+        label: "Saved login",
+        required: true,
+        input: "login",
+        // An ID from this workspace: it means nothing on a public page.
+        secret: true,
+        hint: "Opens the login's sign-in page and signs in. If the browser is still signed in from an earlier run, it carries on. The password is never sent to the AI.",
+      },
+    ],
+    outputs: [
+      { key: "url", label: "URL" },
+      { key: "loggedIn", label: "Logged in" },
+      { key: "sessionReused", label: "Session reused" },
+      { key: "message", label: "Message" },
     ],
   },
   act: {
