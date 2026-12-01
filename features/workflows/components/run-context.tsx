@@ -4,6 +4,7 @@ import {
   createContext,
   useCallback,
   useContext,
+  useEffect,
   useMemo,
   useState,
   useTransition,
@@ -88,8 +89,9 @@ export function RunProvider({
   children,
 }: {
   workflowId: string
-  // Reads every run tagged with this workflow (minted on the page).
-  accessToken: string
+  // Reads every run tagged with this workflow (minted on the page and
+  // streamed in, so the page doesn't wait for it).
+  accessToken: Promise<string>
   initialRuns: RunSummary[]
   children: React.ReactNode
 }) {
@@ -108,12 +110,27 @@ export function RunProvider({
     if (issues.length > 0) setIssues([])
   }
 
+  const [token, setToken] = useState<string>()
+  useEffect(() => {
+    let cancelled = false
+    // React hands over a thenable whose then() isn't chainable; adopt it.
+    Promise.resolve(accessToken)
+      .then((value) => {
+        if (!cancelled) setToken(value)
+      })
+      .catch(() => undefined)
+    return () => {
+      cancelled = true
+    }
+  }, [accessToken])
+
   // Every run of this workflow from the last day, live, including ones
   // started by collaborators. Older runs come from the database.
   const { runs: liveRuns } = useRealtimeRunsWithTag<typeof runWorkflowTask>(
     `workflow:${workflowId}`,
     {
-      accessToken,
+      accessToken: token,
+      enabled: !!token,
       createdAt: "1d",
       skipColumns: ["payload", "output"],
     }

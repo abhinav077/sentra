@@ -13,7 +13,7 @@ import { RunProvider, type RunSummary } from "./run-context"
 
 type WorkflowShellProps = {
   workflowId: string
-  runsToken: string
+  runsToken: Promise<string>
   initialRuns: RunSummary[]
   initialGraph: WorkflowGraph
   saveGraph: (workflowId: string, graph: WorkflowGraph) => Promise<void>

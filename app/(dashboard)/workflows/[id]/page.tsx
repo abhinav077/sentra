@@ -22,27 +22,35 @@ export default async function WorkflowPage({
     notFound()
   }
 
-  const workflow = await getWorkflow(orgId, id)
+  // Both queries are scoped to the org, so they can run together.
+  const [workflow, runs] = await Promise.all([
+    getWorkflow(orgId, id),
+    listRuns(orgId, id),
+  ])
 
   if (!workflow) {
     notFound()
   }
 
-  const [, runs, runsToken] = await Promise.all([
-    getLiveblocks().getOrCreateRoom(id, {
-      organizationId: orgId,
-      defaultAccesses: [],
-      groupsAccesses: {
-        [orgId]: ["room:write"],
-      },
-    }),
-    listRuns(orgId, id),
-    // Lets the browser follow this workflow's runs live (read-only).
+  // Lets the browser follow this workflow's runs live (read-only). Not
+  // awaited: minting it takes a network round trip, and the page can render
+  // without it. Only minted after the org check above.
+  // Wrapped in a native Promise: the SDK returns its own promise-like object,
+  // which React can't stream to the browser.
+  const runsToken = Promise.resolve(
     triggerAuth.createPublicToken({
       scopes: { read: { tags: [`workflow:${id}`] } },
       expirationTime: "12h",
-    }),
-  ])
+    })
+  )
+
+  await getLiveblocks().getOrCreateRoom(id, {
+    organizationId: orgId,
+    defaultAccesses: [],
+    groupsAccesses: {
+      [orgId]: ["room:write"],
+    },
+  })
 
   // One React Flow store shared by the canvas and the right sidebar's palette.
   return (
