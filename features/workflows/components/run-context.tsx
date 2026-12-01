@@ -6,6 +6,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   useTransition,
 } from "react"
@@ -18,7 +19,11 @@ import {
 } from "@xyflow/react"
 import { toast } from "sonner"
 
-import { cancelRunAction, runWorkflowAction } from "@/features/workflows/action"
+import {
+  cancelRunAction,
+  getFinishedRunAction,
+  runWorkflowAction,
+} from "@/features/workflows/action"
 import {
   markStopped,
   toGraph,
@@ -136,9 +141,36 @@ export function RunProvider({
     }
   )
 
+  // Runs that finished while this page was open, as saved in the database.
+  // Realtime can miss a run's last metadata update (it would leave a finished
+  // run showing a step as still running), so the saved row is what we show.
+  const [finishedRuns, setFinishedRuns] = useState<RunSummary[]>([])
+  const seenRunning = useRef(new Set<string>())
+  const requested = useRef(new Set<string>())
+  useEffect(() => {
+    // The row is saved just before the run ends; a stopped run saves it a
+    // moment after, so try a few times.
+    const load = async (runId: string, triesLeft: number) => {
+      const saved = await getFinishedRunAction(runId).catch(() => null)
+      if (saved) setFinishedRuns((runs) => [...runs, saved])
+      else if (triesLeft > 0) setTimeout(() => load(runId, triesLeft - 1), 2000)
+    }
+    for (const live of liveRuns) {
+      if (toStatus(live.status) === "running") {
+        seenRunning.current.add(live.id)
+      } else if (
+        seenRunning.current.has(live.id) &&
+        !requested.current.has(live.id)
+      ) {
+        requested.current.add(live.id)
+        void load(live.id, 3)
+      }
+    }
+  }, [liveRuns])
+
   const runs = useMemo(() => {
     const byId = new Map<string, RunSummary>(
-      initialRuns.map((run) => [run.id, run])
+      [...initialRuns, ...finishedRuns].map((run) => [run.id, run])
     )
     for (const live of liveRuns) {
       const stored = byId.get(live.id)
@@ -161,7 +193,7 @@ export function RunProvider({
     return [...byId.values()].sort(
       (a, b) => +new Date(b.startedAt) - +new Date(a.startedAt)
     )
-  }, [initialRuns, liveRuns])
+  }, [initialRuns, finishedRuns, liveRuns])
 
   const run = runs.find((r) => r.id === pickedRunId) ?? runs[0]
   const runningRun = runs.find((r) => r.status === "running")
