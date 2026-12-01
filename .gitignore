@@ -35,8 +35,11 @@ pnpm-debug.log*
 # local MCP configuration and credentials
 /.codex/
 
-# local Superpowers planning documents
-/docs/superpowers/
+# local planning, roadmap and learning documents
+/docs/
+
+# local Claude Code settings
+/.claude/
 
 # typescript
 *.tsbuildinfo
