@@ -1,16 +1,26 @@
 import { auth } from "@clerk/nextjs/server"
 
+import { REPLAY_LOCKED_MESSAGE } from "@/features/billing/plans"
+import { getOrgLimits } from "@/features/billing/server"
 import { getRun } from "@/features/workflows/data"
 import { getBrowserbase } from "@/lib/browserbase"
 
 // The pages of a run's session recording. Each page has its own HLS playlist,
-// served by ./[pageId]. Only members of the run's org can see it.
+// served by ./[pageId]. Only members of the run's org can see it, and only
+// on a plan that includes replay.
 export async function GET(
   _request: Request,
   { params }: { params: Promise<{ runId: string }> }
 ) {
   const { orgId } = await auth()
   if (!orgId) return new Response("Unauthorized", { status: 401 })
+
+  if (!(await getOrgLimits(orgId)).replay) {
+    return Response.json(
+      { error: REPLAY_LOCKED_MESSAGE, upgrade: true },
+      { status: 403 }
+    )
+  }
 
   const { runId } = await params
   const run = await getRun(orgId, runId)

@@ -11,6 +11,7 @@ import {
   CommandList,
 } from "@/components/ui/command"
 import { Popover, PopoverAnchor, PopoverContent } from "@/components/ui/popover"
+import { ProStepBadge } from "@/features/billing/components/pro-badge"
 import {
   nodeRegistry,
   type NodeDefinition,
@@ -102,6 +103,7 @@ export function QuickAddProvider({
                           <Icon className="size-3" />
                         </span>
                         {def.label}
+                        <ProStepBadge plan={def.plan} />
                       </CommandItem>
                     )
                   })}

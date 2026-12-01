@@ -27,6 +27,11 @@ out each step while the canvas and the logs panel update live.
   stopped from the Run/Stop button.
 - **Logs and output**: per-step timing in the Logs panel. Click a step to see
   its JSON output or its error.
+- **Plans and limits**: Free and Pro per organization through Clerk Billing
+  (`/billing`). The limits are set in `features/billing/plans.ts` and checked
+  on the server whenever a run starts, whatever started it: runs per day,
+  steps and minutes per run, and the Pro-only Agent step and session replay.
+  Requests are rate-limited per caller in Postgres (`lib/rate-limit.ts`).
 
 ## Getting started
 
@@ -46,6 +51,10 @@ out each step while the canvas and the logs panel update live.
 5. Add the task variables (Browserbase, model key, Resend) to your Trigger.dev
    project's **Development** environment. Tasks read env vars from Trigger.dev,
    not from `.env.local`.
+6. Plans (optional): in the Clerk dashboard, enable Billing for organizations
+   and create an organization plan with the key `pro`. Until then every
+   organization is on Free; set `DEV_PLAN=pro` in `.env.local` to use Pro
+   features while developing.
 
 ## Scripts
 

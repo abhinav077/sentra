@@ -189,6 +189,7 @@ export const nodeRegistry = {
       { key: "success", label: "Success" },
       { key: "url", label: "URL" },
     ],
+    plan: "pro",
   },
   transform: {
     type: "transform",

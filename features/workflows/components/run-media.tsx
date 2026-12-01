@@ -1,7 +1,8 @@
 "use client"
 
 import { useEffect, useRef, useState } from "react"
-import { MonitorPlay, Radio } from "lucide-react"
+import { Lock, MonitorPlay, Radio } from "lucide-react"
+import Link from "next/link"
 
 import { Button } from "@/components/ui/button"
 import {
@@ -13,15 +14,19 @@ import {
   DialogTrigger,
 } from "@/components/ui/dialog"
 import { Spinner } from "@/components/ui/spinner"
+import { useProPlan } from "@/hooks/use-pro-plan"
 import type { RunSummary } from "./run-context"
 
 // "Watch live" while a Browserbase run is in progress, "Replay" once it has
-// finished. Local Chrome runs have neither.
+// finished. Local Chrome runs have neither. Replay is part of the Pro plan
+// (the server checks it too); the live view is on every plan.
 export function RunMediaButton({ run }: { run: RunSummary }) {
+  const { isPro, isLoaded } = useProPlan()
   const browser = run.state?.browser
   if (browser?.provider !== "browserbase" || !browser.sessionId) return null
 
   const live = run.status === "running"
+  const locked = !live && isLoaded && !isPro
 
   return (
     <Dialog>
@@ -29,6 +34,8 @@ export function RunMediaButton({ run }: { run: RunSummary }) {
         <Button size="xs" variant="outline" className="h-6 gap-1 text-xs">
           {live ? (
             <Radio className="size-3 text-red-500" />
+          ) : locked ? (
+            <Lock className="size-3" />
           ) : (
             <MonitorPlay className="size-3" />
           )}
@@ -44,7 +51,13 @@ export function RunMediaButton({ run }: { run: RunSummary }) {
               : "A recording of everything the browser did in this run."}
           </DialogDescription>
         </DialogHeader>
-        {live ? <LiveView runId={run.id} /> : <Replay runId={run.id} />}
+        {live ? (
+          <LiveView runId={run.id} />
+        ) : locked ? (
+          <ReplayLocked />
+        ) : (
+          <Replay runId={run.id} />
+        )}
       </DialogContent>
     </Dialog>
   )
@@ -58,9 +71,30 @@ function Frame({ children }: { children: React.ReactNode }) {
   )
 }
 
+// What a free org sees in place of the player.
+function ReplayLocked() {
+  return (
+    <Frame>
+      <div className="flex max-w-sm flex-col items-center gap-3 p-6 text-center">
+        <Lock className="size-5" />
+        <p className="font-medium text-white">Replay is on the Pro plan</p>
+        <p>
+          Upgrade to watch a recording of everything the browser did in a run.
+          The live view and screenshots stay free.
+        </p>
+        <Button asChild size="sm" variant="secondary">
+          <Link href="/billing">Upgrade to Pro</Link>
+        </Button>
+      </div>
+    </Frame>
+  )
+}
+
 function useJson<T>(url: string) {
   const [state, setState] = useState<
-    { data: T; error?: undefined } | { data?: undefined; error: string }
+    | { data: T; error?: undefined }
+    // `upgrade` is set when the org's plan doesn't include what was asked for.
+    | { data?: undefined; error: string; upgrade?: boolean }
   >()
 
   useEffect(() => {
@@ -70,7 +104,10 @@ function useJson<T>(url: string) {
         const body = await response.json().catch(() => ({}))
         if (cancelled) return
         if (!response.ok) {
-          setState({ error: body.error ?? "Not available for this run." })
+          setState({
+            error: body.error ?? "Not available for this run.",
+            upgrade: body.upgrade === true,
+          })
         } else {
           setState({ data: body as T })
         }
@@ -127,6 +164,8 @@ function Replay({ runId }: { runId: string }) {
       </Frame>
     )
   }
+  // The server's answer wins if the plan changed since the page loaded.
+  if (result.error !== undefined && result.upgrade) return <ReplayLocked />
   if (result.error !== undefined || result.data.pages.length === 0) {
     return <Frame>{result.error ?? "This run has no recording."}</Frame>
   }
