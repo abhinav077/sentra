@@ -13,7 +13,11 @@ import {
   type NodeCatalog,
   type ProposedStep,
 } from "./lib/ai-workflow"
-import { EXTRACT_FIELD_TYPES } from "./lib/extract-fields"
+import {
+  EXTRACT_FIELD_TYPES,
+  parseExtractFields,
+  serializeExtractFields,
+} from "./lib/extract-fields"
 import { nodeRegistry, type NodeDefinition } from "./nodes/nodes-registery"
 import type { WorkflowGraph } from "./nodes/workflow-graph"
 
@@ -228,5 +232,149 @@ export async function proposeWorkflow(
     graph: result.graph,
     change: result.change,
     note: output.note.trim(),
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Fix with AI
+// ---------------------------------------------------------------------------
+
+const FIX_SYSTEM = `You repair one failed step of a browser-automation workflow in Sentra. You are given the step, its error, what the earlier steps did and, when there is one, a screenshot of the page as the failed step left it. Work out why the step failed and rewrite its fields so that it works on the next run.
+
+Rules:
+- You can only change this step's own fields. If that can't fix the failure (the site is down or blocks automation, a login or captcha is needed, a key or email setup is missing, the AI provider was busy, an earlier step went wrong, or a step is missing), set fixable to false and say in the explanation what the user should do instead.
+- Return only the fields you change, each with its complete new value. Leave the others out.
+- Keep {{Step title.output}} references as they are unless one of them is the cause.
+- An act step does exactly one thing. Make its instruction specific to what the screenshot shows: name the visible text of the button, link or input.
+- An extract or observe instruction should describe what is actually on the page.
+- For a wrong URL, give the corrected full URL.
+- The explanation is one or two short, plain sentences: the cause, then what you changed. No apologies.`
+
+type StepSummary = {
+  title: string
+  type: string
+  fields: Record<string, string>
+  output?: string
+}
+
+export type FixProposal = {
+  fixable: boolean
+  explanation: string
+  // The new value of each field the AI changed, keyed like the node's values.
+  values: Record<string, string>
+}
+
+// Asks the AI how to repair a failed step. `screenshot` is a base64 JPEG.
+export async function proposeStepFix({
+  type,
+  title,
+  values,
+  resolvedValues,
+  error,
+  earlierErrors,
+  before,
+  screenshot,
+}: {
+  type: string
+  title: string
+  values: Record<string, string>
+  resolvedValues: Record<string, string>
+  error: string
+  earlierErrors: string[]
+  before: StepSummary[]
+  screenshot?: string
+}): Promise<FixProposal> {
+  const def = nodeCatalog[type]
+  const textFields = def.fields.filter((field) => !field.input)
+  const hasFields = def.fields.some((field) => field.input === "fields")
+
+  const schema = z.object({
+    fixable: z
+      .boolean()
+      .describe("Whether changing this step's fields can fix the failure."),
+    explanation: z.string(),
+    ...Object.fromEntries(
+      textFields.map((field) => [field.key, z.string().optional()])
+    ),
+    ...(hasFields ? { fields: fieldsSchema } : {}),
+  })
+
+  const readable = (fieldValues: Record<string, string>) =>
+    Object.fromEntries(
+      def.fields.map((field) => [
+        field.key,
+        field.input === "fields"
+          ? parseExtractFields(fieldValues[field.key])
+          : (fieldValues[field.key] ?? ""),
+      ])
+    )
+  const hasReferences =
+    JSON.stringify(values) !== JSON.stringify(resolvedValues)
+
+  const details = [
+    `Step type: ${type} ("${def.label}"). ${def.description}`,
+    `Its fields: ${def.fields.map((field) => `${field.key}${field.required ? " (required)" : ""}`).join(", ")}.`,
+    `The failed step, "${title}":\n${JSON.stringify(readable(values), null, 2)}`,
+    hasReferences
+      ? `The same fields as they ran, with references filled in:\n${JSON.stringify(readable(resolvedValues), null, 2)}`
+      : "",
+    `Error: ${error}`,
+    earlierErrors.length > 0
+      ? `Earlier attempts of this step failed with:\n${earlierErrors.map((message) => `- ${message}`).join("\n")}`
+      : "",
+    before.length > 0
+      ? `Steps that ran before it, in order:\n${JSON.stringify(before, null, 2)}`
+      : "It is the first step after the trigger.",
+    screenshot
+      ? "The screenshot shows the page as this step left it."
+      : "There is no screenshot for this step.",
+  ]
+    .filter(Boolean)
+    .join("\n\n")
+
+  const { object } = await generateObject({
+    model: getAiModel(),
+    schema,
+    system: FIX_SYSTEM,
+    messages: [
+      {
+        role: "user",
+        content: [
+          { type: "text", text: details },
+          ...(screenshot
+            ? [
+                {
+                  type: "image" as const,
+                  image: Buffer.from(screenshot, "base64"),
+                  mediaType: "image/jpeg",
+                },
+              ]
+            : []),
+        ],
+      },
+    ],
+    maxOutputTokens: 1500,
+    abortSignal: AbortSignal.timeout(90_000),
+    maxRetries: 4,
+  })
+
+  const answer = object as Record<string, unknown>
+  const proposed: Record<string, string> = {}
+  for (const field of textFields) {
+    const value = answer[field.key]
+    if (typeof value === "string" && value.trim()) {
+      proposed[field.key] = value.trim()
+    }
+  }
+  if (hasFields && Array.isArray(answer.fields)) {
+    proposed.fields = serializeExtractFields(
+      parseExtractFields(JSON.stringify(answer.fields))
+    )
+  }
+
+  return {
+    fixable: answer.fixable === true,
+    explanation: String(answer.explanation ?? "").trim(),
+    values: proposed,
   }
 }

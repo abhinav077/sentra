@@ -567,7 +567,12 @@ function RunButton() {
   }
 
   return (
-    <Button size="sm" variant="secondary" disabled={isStarting} onClick={start}>
+    <Button
+      size="sm"
+      variant="secondary"
+      disabled={isStarting}
+      onClick={() => start()}
+    >
       {isStarting ? <Spinner /> : <Play fill="currentColor" />}
       Run
     </Button>

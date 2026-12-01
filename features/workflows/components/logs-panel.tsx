@@ -35,6 +35,7 @@ import {
   type StepNodeType,
 } from "@/features/workflows/nodes/nodes-registery"
 import { cn } from "@/lib/utils"
+import { FixWithAi } from "./fix-with-ai"
 import { type RunSummary, useRun } from "./run-context"
 import { OutputValue } from "./output-value"
 import { RunMediaButton } from "./run-media"
@@ -235,11 +236,14 @@ function OutputView({
   nodeId,
   step,
   showRaw,
+  canFix,
 }: {
   runId: string
   nodeId: string
   step: StepState | undefined
   showRaw: boolean
+  // The step still exists on the canvas, so a fix has somewhere to go.
+  canFix: boolean
 }) {
   if (!step) {
     return (
@@ -285,6 +289,9 @@ function OutputView({
   return (
     <div className="flex flex-col gap-3 px-3">
       {body}
+      {step.status === "failed" && canFix && (
+        <FixWithAi key={`${runId}:${nodeId}`} runId={runId} nodeId={nodeId} />
+      )}
       {step.retries && step.retries.length > 0 && (
         <div className="flex flex-col gap-1 text-xs text-muted-foreground">
           {step.retries.map((retry, index) => (
@@ -522,6 +529,7 @@ export function LogsPanel() {
               nodeId={selectedLogId}
               step={selectedStep}
               showRaw={showRaw}
+              canFix={infoById.has(selectedLogId)}
             />
           </div>
         </div>

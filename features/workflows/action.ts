@@ -10,8 +10,9 @@ import { after } from "next/server"
 import { getLiveblocks } from "@/lib/liveblocks"
 import { classifyError } from "@/src/trigger/retry"
 import type { runWorkflowTask } from "@/src/trigger/run-workflow"
-import { proposeWorkflow } from "./ai"
+import { nodeCatalog, proposeStepFix, proposeWorkflow } from "./ai"
 import {
+  getRunScreenshot,
   clearStepCache,
   createWorkflow,
   deleteWorkflow,
@@ -21,6 +22,11 @@ import {
   updateWorkflowGraph,
 } from "./data"
 import type { GraphChange } from "./lib/ai-workflow"
+import { getAncestors, resolveTemplate } from "./lib/execution"
+import {
+  EXTRACT_FIELD_TYPE_LABELS,
+  parseExtractFields,
+} from "./lib/extract-fields"
 import { validateWorkflow, type ValidationIssue } from "./lib/validate"
 import { createStarterGraph, type WorkflowGraph } from "./nodes/workflow-graph"
 
@@ -226,6 +232,167 @@ export async function generateWorkflowAction(
       ok: false,
       message: NoObjectGeneratedError.isInstance(error)
         ? "The AI's answer wasn't usable. Try again, or describe it step by step."
+        : aiErrorMessage(error),
+    }
+  }
+}
+
+export type StepFix = {
+  // False when editing the step can't help (a missing key, a busy provider…).
+  fixable: boolean
+  explanation: string
+  changes: {
+    key: string
+    label: string
+    // The new value to store in the node.
+    value: string
+    // The old and new value as shown to the user.
+    before: string
+    after: string
+  }[]
+}
+
+export type SuggestFixResult =
+  { ok: true; fix: StepFix } | { ok: false; message: string }
+
+function shorten(value: unknown, max = 500) {
+  const text = typeof value === "string" ? value : JSON.stringify(value)
+  return text.length > max ? `${text.slice(0, max)}…` : text
+}
+
+// Fix with AI: looks at a failed step of a run (its error, earlier attempts,
+// what ran before it and its screenshot) and proposes new values for the
+// step's fields. `graph` is the canvas as it is now; nothing is saved here.
+export async function suggestStepFixAction(
+  workflowId: string,
+  runId: string,
+  nodeId: string,
+  graph: WorkflowGraph
+): Promise<SuggestFixResult> {
+  const orgId = await requireOrg()
+
+  const run = await getRun(orgId, runId)
+  const step = run?.state?.steps[nodeId]
+  if (!run || run.workflowId !== workflowId || !step) {
+    return { ok: false, message: "Run not found." }
+  }
+  if (step.status !== "failed") {
+    return { ok: false, message: "This step didn't fail." }
+  }
+  const node = graph.nodes.find((candidate) => candidate.id === nodeId)
+  const def = node ? nodeCatalog[node.data.type] : undefined
+  if (!node || !def) {
+    return { ok: false, message: "This step is no longer on the canvas." }
+  }
+
+  const error = step.error ?? "The step failed."
+  const unfixable = (explanation: string): SuggestFixResult => ({
+    ok: true,
+    fix: { fixable: false, explanation, changes: [] },
+  })
+
+  // Failures that have nothing to do with the step need no AI request.
+  const kind = classifyError(error)
+  if (kind === "rate-limit") {
+    return unfixable(
+      "The AI provider's request limit was reached, so the step itself is fine. Wait a minute and run the workflow again."
+    )
+  }
+  if (kind === "overloaded") {
+    return unfixable(
+      "The AI provider was too busy to answer, so the step itself is fine. Run the workflow again in a moment."
+    )
+  }
+  if (/is not configured/.test(error)) {
+    return unfixable(
+      `${error}. That is a setting on the server, not something in this step: add it to the environment and restart the worker.`
+    )
+  }
+
+  // What the earlier steps did, and the step's fields as they actually ran.
+  const state = run.state!
+  const nodesById = new Map(graph.nodes.map((item) => [item.id, item]))
+  const ancestors = new Set(getAncestors(graph, nodeId))
+  const outputsByTitle = new Map<string, Record<string, unknown>>()
+  const before = state.order
+    .filter((id) => ancestors.has(id))
+    .flatMap((id) => {
+      const earlier = nodesById.get(id)
+      const output = state.steps[id]?.output
+      if (!earlier || earlier.data.kind === "trigger") return []
+      if (output) outputsByTitle.set(earlier.data.title, output)
+      return [
+        {
+          title: earlier.data.title,
+          type: earlier.data.type,
+          fields: earlier.data.values,
+          output: output ? shorten(output) : undefined,
+        },
+      ]
+    })
+  const values = node.data.values ?? {}
+  const resolvedValues = Object.fromEntries(
+    Object.entries(values).map(([key, value]) => [
+      key,
+      shorten(resolveTemplate(value, outputsByTitle), 2000),
+    ])
+  )
+
+  try {
+    const screenshot = step.hasScreenshot
+      ? await getRunScreenshot(orgId, runId, nodeId).catch(() => undefined)
+      : undefined
+
+    const proposal = await proposeStepFix({
+      type: node.data.type,
+      title: node.data.title,
+      values,
+      resolvedValues,
+      error,
+      earlierErrors: (step.retries ?? []).map((retry) => retry.error),
+      before,
+      screenshot: screenshot?.image,
+    })
+
+    const show = (key: string, value: string) =>
+      def.fields.find((field) => field.key === key)?.input === "fields"
+        ? parseExtractFields(value)
+            .map(
+              (field) =>
+                `${field.name} (${EXTRACT_FIELD_TYPE_LABELS[field.type]})`
+            )
+            .join(", ")
+        : value
+    const changes = def.fields.flatMap((field) => {
+      const value = proposal.values[field.key]
+      const current = values[field.key] ?? ""
+      if (value === undefined || value === current) return []
+      return [
+        {
+          key: field.key,
+          label: field.label,
+          value,
+          before: show(field.key, current),
+          after: show(field.key, value),
+        },
+      ]
+    })
+
+    const explanation =
+      proposal.explanation || "The AI didn't explain its suggestion."
+    return {
+      ok: true,
+      fix:
+        proposal.fixable && changes.length > 0
+          ? { fixable: true, explanation, changes }
+          : { fixable: false, explanation, changes: [] },
+    }
+  } catch (error) {
+    console.error("Fix with AI failed", error)
+    return {
+      ok: false,
+      message: NoObjectGeneratedError.isInstance(error)
+        ? "The AI's answer wasn't usable. Try again."
         : aiErrorMessage(error),
     }
   }

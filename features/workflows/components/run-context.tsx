@@ -32,6 +32,7 @@ import {
 } from "@/features/workflows/lib/execution"
 import type { ValidationIssue } from "@/features/workflows/lib/validate"
 import type { StepNodeType } from "@/features/workflows/nodes/nodes-registery"
+import type { WorkflowGraph } from "@/features/workflows/nodes/workflow-graph"
 import type { WorkflowRun, WorkflowRunStatus } from "@/lib/db/schema"
 import type { runWorkflowTask } from "@/src/trigger/run-workflow"
 
@@ -43,6 +44,7 @@ export type RunSummary = Pick<
 >
 
 type RunContextValue = {
+  workflowId: string
   runs: RunSummary[]
   // The run the canvas and Output show: the one the user picked, otherwise
   // the newest.
@@ -55,7 +57,9 @@ type RunContextValue = {
   hasIssue: (nodeId: string) => boolean
   selectedLogId: string | undefined
   selectLog: (nodeId: string | undefined) => void
-  start: () => void
+  // Runs the workflow as it is on the canvas, or the given graph (for a
+  // change that hasn't reached the canvas yet).
+  start: (graph?: WorkflowGraph) => void
   stop: () => void
 }
 
@@ -204,31 +208,34 @@ export function RunProvider({
     selectLog(undefined)
   }, [])
 
-  const start = useCallback(() => {
-    startTransition(async () => {
-      try {
-        const result = await runWorkflowAction(
-          workflowId,
-          toGraph(getNodes(), getEdges())
-        )
+  const start = useCallback(
+    (graph?: WorkflowGraph) => {
+      startTransition(async () => {
+        try {
+          const result = await runWorkflowAction(
+            workflowId,
+            graph ?? toGraph(getNodes(), getEdges())
+          )
 
-        if (!result.ok) {
-          setIssues(result.issues)
-          toast.error("Workflow can't run yet", {
-            description: result.issues[0]?.message,
-          })
-          return
+          if (!result.ok) {
+            setIssues(result.issues)
+            toast.error("Workflow can't run yet", {
+              description: result.issues[0]?.message,
+            })
+            return
+          }
+
+          // Follow the newest run (this one, once Realtime delivers it).
+          setIssues([])
+          setPickedRunId(undefined)
+          selectLog(undefined)
+        } catch {
+          toast.error("Unable to start the workflow")
         }
-
-        // Follow the newest run (this one, once Realtime delivers it).
-        setIssues([])
-        setPickedRunId(undefined)
-        selectLog(undefined)
-      } catch {
-        toast.error("Unable to start the workflow")
-      }
-    })
-  }, [getEdges, getNodes, workflowId])
+      })
+    },
+    [getEdges, getNodes, workflowId]
+  )
 
   const stop = useCallback(() => {
     if (!runningRun) return
@@ -240,6 +247,7 @@ export function RunProvider({
   const value = useMemo<RunContextValue>(() => {
     const issueIds = new Set(issues.map((issue) => issue.nodeId))
     return {
+      workflowId,
       runs,
       run,
       selectRun,
@@ -263,6 +271,7 @@ export function RunProvider({
     selectedLogId,
     start,
     stop,
+    workflowId,
   ])
 
   return <RunContext.Provider value={value}>{children}</RunContext.Provider>
