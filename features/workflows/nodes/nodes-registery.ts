@@ -24,7 +24,7 @@ import {
   Timer,
 } from "lucide-react"
 
-import { CONDITION_OPERATORS } from "@/features/workflows/lib/control-flow"
+import { CONDITION_OPERATORS } from "../lib/control-flow.ts"
 
 export type StepNodeKind = "trigger" | "action"
 
