@@ -27,6 +27,8 @@ type LiveRun = {
   state: RunState
   stagehand?: Stagehand
   browserStartedAt?: number
+  // The step in progress and the token count when it began.
+  current?: { nodeId: string; usageBefore?: TokenUsage }
 }
 const liveRuns = new Map<string, LiveRun>()
 
@@ -159,6 +161,7 @@ export const runWorkflowTask = task({
           : undefined
         step.status = "running"
         step.startedAt = new Date(startedAt).toISOString()
+        live.current = { nodeId: id, usageBefore }
         publish(state)
 
         try {
@@ -215,6 +218,21 @@ export const runWorkflowTask = task({
     const live = liveRuns.get(ctx.run.id)
     if (!live) return
     liveRuns.delete(ctx.run.id)
+
+    // Count the tokens the interrupted step had already used.
+    const current = live.current
+    if (live.stagehand && current) {
+      const after = await readUsage(live.stagehand).catch(() => undefined)
+      const step = live.state.steps[current.nodeId]
+      if (after && step) {
+        step.usage = {
+          inputTokens:
+            after.inputTokens - (current.usageBefore?.inputTokens ?? 0),
+          outputTokens:
+            after.outputTokens - (current.usageBefore?.outputTokens ?? 0),
+        }
+      }
+    }
 
     live.state = markStopped(live.state)
     totalUp(live)
