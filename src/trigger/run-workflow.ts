@@ -3,9 +3,10 @@ import { logger, metadata, task } from "@trigger.dev/sdk"
 
 import { estimateCostUsd } from "@/features/workflows/lib/costs"
 import {
-  getExecutionOrder,
+  checkControlFlow,
+  fitRunState,
   markStopped,
-  resolveTemplate,
+  planRun,
   type RunState,
   type RunWorkflowPayload,
   type TokenUsage,
@@ -25,6 +26,7 @@ import {
   saveScreenshot,
   setRunBrowser,
 } from "./run-store"
+import { createRunState, walkGraph } from "./walk"
 
 // Steps whose failures are often caused by something covering the page.
 const RECOVERABLE_STEPS = new Set(["act", "extract", "observe"])
@@ -42,8 +44,9 @@ type LiveRun = {
   state: RunState
   stagehand?: Stagehand
   browserStartedAt?: number
-  // The step in progress and the token count when it began.
-  current?: { nodeId: string; usageBefore?: TokenUsage }
+  // The step in progress, the token count when it began, and what the step
+  // had already used in earlier passes of a loop.
+  current?: { nodeId: string; usageBefore?: TokenUsage; carried?: TokenUsage }
 }
 const liveRuns = new Map<string, LiveRun>()
 
@@ -82,9 +85,26 @@ function totalUp(live: LiveRun) {
   })
 }
 
+function addUsage(a: TokenUsage | undefined, b: TokenUsage | undefined) {
+  if (!a || !b) return a ?? b
+  return {
+    inputTokens: a.inputTokens + b.inputTokens,
+    outputTokens: a.outputTokens + b.outputTokens,
+  }
+}
+
+// Run metadata is capped at 256KB and setting more throws, so what is
+// published is shortened to stay well under it. The database row may hold
+// more.
+const MAX_METADATA_BYTES = 200_000
+const MAX_SAVED_BYTES = 1_000_000
+
 // Round-trip through JSON: step outputs are typed loosely as unknown.
 function publish(state: RunState) {
-  metadata.set("run", JSON.parse(JSON.stringify(state)))
+  metadata.set(
+    "run",
+    JSON.parse(JSON.stringify(fitRunState(state, MAX_METADATA_BYTES)))
+  )
 }
 
 async function persist(
@@ -93,7 +113,12 @@ async function persist(
   state: RunState,
   error?: string
 ) {
-  await finishRunRow(runId, status, state, error).catch((err) =>
+  await finishRunRow(
+    runId,
+    status,
+    fitRunState(state, MAX_SAVED_BYTES),
+    error
+  ).catch((err) =>
     logger.error("Could not save the run", { error: String(err) })
   )
 }
@@ -116,18 +141,12 @@ export const runWorkflowTask = task({
     { ctx }
   ) => {
     const runId = ctx.run.id
-    const order = getExecutionOrder(graph)
-    const nodesById = new Map(graph.nodes.map((node) => [node.id, node]))
+    const plan = planRun(graph)
+    const { order } = plan
     const provider = getBrowserProvider()
 
     const live: LiveRun = {
-      state: {
-        order,
-        steps: Object.fromEntries(
-          order.map((id) => [id, { status: "pending" as const }])
-        ),
-        browser: { provider },
-      },
+      state: { ...createRunState(plan), browser: { provider } },
     }
     const { state } = live
     liveRuns.set(runId, live)
@@ -175,109 +194,118 @@ export const runWorkflowTask = task({
       return live.stagehand
     }
 
-    const outputsByTitle = new Map<string, Record<string, unknown>>()
+    let outputsByTitle = new Map<string, Record<string, unknown>>()
     let failure: string | undefined
-    // Steps executed so far, held to the plan's cap (limits.maxSteps).
-    let executed = 0
 
     try {
-      for (const id of order) {
-        const node = nodesById.get(id)!
-        const step = state.steps[id]
+      // Callers validate the graph before starting a run; this is the last
+      // check against a loop wired in a way the walk can't follow.
+      const [problem] = checkControlFlow(graph)
+      if (problem) throw new StepInputError(problem.message)
 
-        if (failure) {
-          step.status = "skipped"
-          continue
-        }
+      // The walk decides which step runs next (conditions, loops) and counts
+      // the steps against the plan's cap (limits.maxSteps).
+      const walked = await walkGraph({
+        graph,
+        plan,
+        state,
+        limits,
+        hooks: {
+          publish: () => publish(state),
 
-        const executor = executors[node.data.type]
-        const startedAt = Date.now()
-        const usageBefore = live.stagehand
-          ? await readUsage(live.stagehand)
-          : undefined
-        step.status = "running"
-        step.startedAt = new Date(startedAt).toISOString()
-        live.current = { nodeId: id, usageBefore }
-        publish(state)
-
-        try {
-          if (!executor)
-            throw new StepInputError(`Unknown node type "${node.data.type}"`)
-          executed += 1
-          if (limits && executed > limits.maxSteps) {
-            throw new StepInputError(
-              `This run reached its limit of ${limits.maxSteps} steps`
-            )
-          }
-
-          const values = Object.fromEntries(
-            Object.entries(node.data.values ?? {}).map(([key, value]) => [
-              key,
-              resolveTemplate(value, outputsByTitle),
-            ])
-          )
-
-          const type = node.data.type
-          const timeoutMs = stepTimeoutMs(type)
-          const output = await runWithRetries({
-            attempts: maxAttempts(type),
-            timeoutMs,
-            label: node.data.title,
-            // Only the first attempt replays the cache; a retry asks the AI.
-            attempt: (number) =>
-              executor({
-                workflowId,
-                nodeId: id,
-                values,
-                inputs,
-                getStagehand,
-                useCache: number === 1,
-                timeoutMs,
-                note: (details) => Object.assign(step, details),
-              }),
-            beforeRetry: async ({ failed, kind, failure, delayMs }) => {
-              step.retries = [...(step.retries ?? []), failure]
-              publish(state)
-              logger.warn(`${node.data.title} failed, retrying`, {
-                attempt: failed,
-                kind,
-                error: failure.error,
-                waitMs: delayMs,
-              })
-              // Only look for a popup when the page may be the problem. A
-              // rate limit or a busy AI provider isn't, and checking the page
-              // would spend another AI request.
-              if (
-                live.stagehand &&
-                (kind === "transient" || kind === "timeout") &&
-                RECOVERABLE_STEPS.has(type)
-              ) {
-                await recoverPage(live.stagehand, values.instruction ?? "")
-              }
-            },
-          })
-          outputsByTitle.set(node.data.title, output)
-          step.status = "success"
-          step.output = output
-        } catch (error) {
-          failure = error instanceof Error ? error.message : String(error)
-          step.status = "failed"
-          step.error = failure
-          logger.error(`${node.data.title} failed`, { error: failure })
-        } finally {
-          step.durationMs = Date.now() - startedAt
-        }
-
-        if (live.stagehand && BROWSER_STEPS.has(node.data.type)) {
-          await recordBrowserStep(live.stagehand, runId, id, usageBefore).then(
-            ({ usage, hasScreenshot }) => {
-              step.usage = usage
-              step.hasScreenshot = hasScreenshot
+          started: async (node, step) => {
+            // A step inside a loop adds each pass's tokens to the earlier ones.
+            const carried = step.usage
+            delete step.usage
+            live.current = {
+              nodeId: node.id,
+              usageBefore: live.stagehand
+                ? await readUsage(live.stagehand)
+                : undefined,
+              carried,
             }
-          )
-        }
-        totalUp(live)
-        publish(state)
+          },
+
+          execute: async (node, values, step) => {
+            const id = node.id
+            const type = node.data.type
+            const executor = executors[type]
+            if (!executor)
+              throw new StepInputError(`Unknown node type "${type}"`)
+
+            const timeoutMs = stepTimeoutMs(type)
+            return runWithRetries({
+              attempts: maxAttempts(type),
+              timeoutMs,
+              label: node.data.title,
+              // Only the first attempt replays the cache; a retry asks the AI.
+              attempt: (number) =>
+                executor({
+                  workflowId,
+                  nodeId: id,
+                  values,
+                  inputs,
+                  getStagehand,
+                  useCache: number === 1,
+                  timeoutMs,
+                  note: (details) => Object.assign(step, details),
+                  saveScreenshot: async (jpeg) => {
+                    await saveScreenshot(runId, id, jpeg)
+                    step.hasScreenshot = true
+                  },
+                }),
+              beforeRetry: async ({ failed, kind, failure, delayMs }) => {
+                step.retries = [...(step.retries ?? []), failure]
+                publish(state)
+                logger.warn(`${node.data.title} failed, retrying`, {
+                  attempt: failed,
+                  kind,
+                  error: failure.error,
+                  waitMs: delayMs,
+                })
+                // Only look for a popup when the page may be the problem. A
+                // rate limit or a busy AI provider isn't, and checking the
+                // page would spend another AI request.
+                if (
+                  live.stagehand &&
+                  (kind === "transient" || kind === "timeout") &&
+                  RECOVERABLE_STEPS.has(type)
+                ) {
+                  await recoverPage(live.stagehand, values.instruction ?? "")
+                }
+              },
+            })
+          },
+
+          finished: async (node, step) => {
+            if (step.status === "failed") {
+              logger.error(`${node.data.title} failed`, { error: step.error })
+            }
+            const current = live.current
+            if (live.stagehand && BROWSER_STEPS.has(node.data.type)) {
+              await recordBrowserStep(
+                live.stagehand,
+                runId,
+                node.id,
+                current?.usageBefore
+              ).then(({ usage, hasScreenshot }) => {
+                step.usage = usage
+                step.hasScreenshot = hasScreenshot
+              })
+            }
+            const usage = addUsage(current?.carried, step.usage)
+            if (usage) step.usage = usage
+            totalUp(live)
+          },
+        },
+      })
+      failure = walked.failure
+      outputsByTitle = walked.outputs
+    } catch (error) {
+      // The graph itself can't be walked, so nothing ran.
+      failure = error instanceof Error ? error.message : String(error)
+      for (const step of Object.values(state.steps)) {
+        if (step.status === "pending") step.status = "skipped"
       }
     } finally {
       liveRuns.delete(runId)
@@ -319,12 +347,12 @@ export const runWorkflowTask = task({
       const after = await readUsage(live.stagehand).catch(() => undefined)
       const step = live.state.steps[current.nodeId]
       if (after && step) {
-        step.usage = {
+        step.usage = addUsage(current.carried, {
           inputTokens:
             after.inputTokens - (current.usageBefore?.inputTokens ?? 0),
           outputTokens:
             after.outputTokens - (current.usageBefore?.outputTokens ?? 0),
-        }
+        })
       }
     }
 

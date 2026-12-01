@@ -3,11 +3,13 @@ import test from "node:test"
 
 import {
   classifyError,
+  MAX_WAIT_SECONDS,
   maxAttempts,
   retryDelayMs,
   runWithRetries,
   StepInputError,
   StepTimeoutError,
+  stepTimeoutMs,
   withTimeout,
 } from "../src/trigger/retry.ts"
 import { stepCacheKey } from "../src/trigger/step-cache.ts"
@@ -165,14 +167,33 @@ test("every step type in the registry has an executor", async () => {
   const { readFile } = await import("node:fs/promises")
   const read = (path) => readFile(new URL(path, import.meta.url), "utf8")
   const registry = await read("../features/workflows/nodes/nodes-registery.ts")
-  const executors = await read("../src/trigger/executors.ts")
+  // The executors are spread over two files.
+  const executors =
+    (await read("../src/trigger/executors.ts")) +
+    (await read("../src/trigger/step-executors.ts"))
 
   const types = [...registry.matchAll(/^    type: "([a-z-]+)",$/gm)].map(
     (match) => match[1]
   )
   assert.ok(types.includes("transform"))
-  const body = executors.slice(executors.indexOf("export const executors"))
+  assert.ok(types.includes("google-sheets"))
+  assert.match(executors, /^ {2}\.\.\.stepExecutors,$/m)
   for (const type of types) {
-    assert.match(body, new RegExp(`^  "?${type}"?: async`, "m"), type)
+    // A Loop has no executor: the walk repeats its steps (src/trigger/walk.ts).
+    if (type === "loop") continue
+    assert.match(executors, new RegExp(`^  "?${type}"?: async`, "m"), type)
   }
+})
+
+test("the new steps have their own attempts and time limits", () => {
+  // A Wait may take its full five minutes; a condition is instant.
+  assert.equal(stepTimeoutMs("wait"), (MAX_WAIT_SECONDS + 10) * 1000)
+  assert.equal(stepTimeoutMs("condition"), 5000)
+  assert.equal(stepTimeoutMs("http-request"), 30_000)
+  assert.equal(maxAttempts("http-request"), 3)
+  assert.equal(maxAttempts("slack"), 2)
+  assert.equal(maxAttempts("google-sheets"), 2)
+  // Trying a pause or a comparison again changes nothing.
+  assert.equal(maxAttempts("wait"), 1)
+  assert.equal(maxAttempts("condition"), 1)
 })
