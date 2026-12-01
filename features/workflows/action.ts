@@ -11,6 +11,8 @@ import type { runWorkflowTask } from "@/src/trigger/run-workflow"
 import {
   createWorkflow,
   deleteWorkflow,
+  insertRun,
+  getRun,
   getWorkflow,
   updateWorkflowGraph,
 } from "./data"
@@ -25,6 +27,16 @@ async function requireOrg() {
   }
 
   return orgId
+}
+
+async function requireOrgUser() {
+  const { orgId, userId } = await auth()
+
+  if (!orgId || !userId) {
+    throw new Error("No active organization")
+  }
+
+  return { orgId, userId }
 }
 
 export async function createWorkflowAction(name: string) {
@@ -74,7 +86,7 @@ export async function runWorkflowAction(
   workflowId: string,
   graph: WorkflowGraph
 ): Promise<RunWorkflowResult> {
-  const orgId = await requireOrg()
+  const { orgId, userId } = await requireOrgUser()
 
   const workflow = await getWorkflow(orgId, workflowId)
   if (!workflow) {
@@ -90,9 +102,17 @@ export async function runWorkflowAction(
 
   const handle = await tasks.trigger<typeof runWorkflowTask>(
     "run-workflow",
-    { workflowId, graph },
+    { workflowId, orgId, triggeredBy: userId, graph },
     { tags: [`org:${orgId}`, `workflow:${workflowId}`] }
   )
+
+  // The task inserts this row too, so a failure here isn't fatal.
+  await insertRun({
+    id: handle.id,
+    workflowId,
+    orgId,
+    triggeredBy: userId,
+  }).catch(() => undefined)
 
   return {
     ok: true,
@@ -104,8 +124,7 @@ export async function runWorkflowAction(
 export async function cancelRunAction(runId: string) {
   const orgId = await requireOrg()
 
-  const run = await runs.retrieve(runId)
-  if (!run.tags.includes(`org:${orgId}`)) {
+  if (!(await getRun(orgId, runId))) {
     throw new Error("Run not found")
   }
 

@@ -1,41 +1,84 @@
-import { Stagehand } from "@browserbasehq/stagehand"
+import type { Stagehand } from "@browserbasehq/stagehand"
 import { logger, metadata, task } from "@trigger.dev/sdk"
 
+import { estimateCostUsd } from "@/features/workflows/lib/costs"
 import {
   getExecutionOrder,
+  markStopped,
   resolveTemplate,
   type RunState,
   type RunWorkflowPayload,
+  type TokenUsage,
 } from "@/features/workflows/lib/execution"
+import { createStagehand, getBrowserProvider } from "./browser"
 import { executors } from "./executors"
+import { ensureRunRow, finishRunRow, saveScreenshot } from "./run-store"
 
-function createStagehand() {
-  const apiKey = process.env.BROWSERBASE_API_KEY
-  const projectId = process.env.BROWSERBASE_PROJECT_ID
+const BROWSER_STEPS = new Set([
+  "open-url",
+  "act",
+  "extract",
+  "observe",
+  "agent",
+])
 
-  if (!apiKey || !projectId) {
-    throw new Error(
-      "BROWSERBASE_API_KEY and BROWSERBASE_PROJECT_ID must be configured"
-    )
+// Live runs in this worker, so onCancel can save what had happened so far.
+type LiveRun = {
+  state: RunState
+  stagehand?: Stagehand
+  browserStartedAt?: number
+}
+const liveRuns = new Map<string, LiveRun>()
+
+function model() {
+  return process.env.STAGEHAND_MODEL ?? "google/gemini-3-flash-preview"
+}
+
+async function readUsage(stagehand: Stagehand): Promise<TokenUsage> {
+  const metrics = await stagehand.metrics
+  return {
+    inputTokens: metrics.totalPromptTokens,
+    outputTokens: metrics.totalCompletionTokens + metrics.totalReasoningTokens,
   }
+}
 
-  return new Stagehand({
-    env: "BROWSERBASE",
-    apiKey,
-    projectId,
-    model: process.env.STAGEHAND_MODEL ?? "google/gemini-3-flash-preview",
-    verbose: 1,
-    // Stagehand's default logger (pino) starts a helper thread from a file
-    // that doesn't exist inside the Trigger.dev bundle, crashing the run.
-    // Send its logs to the Trigger.dev run log instead.
-    disablePino: true,
-    logger: (line) => {
-      if (line.level === 0)
-        logger.error(line.message, { category: line.category })
-      else if (line.level === 1)
-        logger.info(line.message, { category: line.category })
-    },
+// Totals the steps' token usage, browser time and estimated cost into state.
+function totalUp(live: LiveRun) {
+  const { state } = live
+  const usage = Object.values(state.steps).reduce<TokenUsage>(
+    (sum, step) => ({
+      inputTokens: sum.inputTokens + (step.usage?.inputTokens ?? 0),
+      outputTokens: sum.outputTokens + (step.usage?.outputTokens ?? 0),
+    }),
+    { inputTokens: 0, outputTokens: 0 }
+  )
+  const browserSeconds = live.browserStartedAt
+    ? Math.round((Date.now() - live.browserStartedAt) / 1000)
+    : 0
+  state.usage = usage
+  state.browserSeconds = browserSeconds
+  state.costUsd = estimateCostUsd({
+    model: model(),
+    usage,
+    browserSeconds,
+    provider: state.browser?.provider ?? "local",
   })
+}
+
+// Round-trip through JSON: step outputs are typed loosely as unknown.
+function publish(state: RunState) {
+  metadata.set("run", JSON.parse(JSON.stringify(state)))
+}
+
+async function persist(
+  runId: string,
+  status: "completed" | "failed" | "stopped",
+  state: RunState,
+  error?: string
+) {
+  await finishRunRow(runId, status, state, error).catch((err) =>
+    logger.error("Could not save the run", { error: String(err) })
+  )
 }
 
 export const runWorkflowTask = task({
@@ -43,34 +86,57 @@ export const runWorkflowTask = task({
   maxDuration: 1800,
   // A browser run has side effects (clicks, emails), so don't replay it.
   retry: { maxAttempts: 1 },
-  run: async ({ workflowId, graph }: RunWorkflowPayload) => {
+  run: async (
+    { workflowId, orgId, triggeredBy, graph }: RunWorkflowPayload,
+    { ctx }
+  ) => {
+    const runId = ctx.run.id
     const order = getExecutionOrder(graph)
     const nodesById = new Map(graph.nodes.map((node) => [node.id, node]))
+    const provider = getBrowserProvider()
 
-    const state: RunState = {
-      order,
-      steps: Object.fromEntries(
-        order.map((id) => [id, { status: "pending" as const }])
-      ),
+    const live: LiveRun = {
+      state: {
+        order,
+        steps: Object.fromEntries(
+          order.map((id) => [id, { status: "pending" as const }])
+        ),
+        browser: { provider },
+      },
     }
-    // Round-trip through JSON: step outputs are typed loosely as unknown.
-    const publish = () => metadata.set("run", JSON.parse(JSON.stringify(state)))
-    publish()
+    const { state } = live
+    liveRuns.set(runId, live)
+    publish(state)
 
-    logger.info("Running workflow", { workflowId, steps: order.length })
+    await ensureRunRow({ id: runId, workflowId, orgId, triggeredBy }).catch(
+      (err) => logger.error("Could not record the run", { error: String(err) })
+    )
+
+    logger.info("Running workflow", {
+      workflowId,
+      steps: order.length,
+      provider,
+    })
 
     // The browser session is created lazily so workflows without browser
     // steps (e.g. Start → Send Email) never open one.
-    let stagehand: Stagehand | undefined
     const getStagehand = async () => {
-      if (!stagehand) {
-        stagehand = createStagehand()
+      if (!live.stagehand) {
+        const stagehand = createStagehand(provider)
+        live.stagehand = stagehand
+        live.browserStartedAt = Date.now()
         await stagehand.init()
+        state.browser = {
+          provider,
+          sessionId: stagehand.browserbaseSessionID,
+        }
+        publish(state)
         logger.info("Browser session started", {
+          provider,
           sessionUrl: stagehand.browserbaseSessionURL,
         })
       }
-      return stagehand
+      return live.stagehand
     }
 
     const outputsByTitle = new Map<string, Record<string, unknown>>()
@@ -88,9 +154,12 @@ export const runWorkflowTask = task({
 
         const executor = executors[node.data.type]
         const startedAt = Date.now()
+        const usageBefore = live.stagehand
+          ? await readUsage(live.stagehand)
+          : undefined
         step.status = "running"
         step.startedAt = new Date(startedAt).toISOString()
-        publish()
+        publish(state)
 
         try {
           if (!executor)
@@ -114,13 +183,27 @@ export const runWorkflowTask = task({
           logger.error(`${node.data.title} failed`, { error: failure })
         } finally {
           step.durationMs = Date.now() - startedAt
-          publish()
         }
+
+        if (live.stagehand && BROWSER_STEPS.has(node.data.type)) {
+          await recordBrowserStep(live.stagehand, runId, id, usageBefore).then(
+            ({ usage, hasScreenshot }) => {
+              step.usage = usage
+              step.hasScreenshot = hasScreenshot
+            }
+          )
+        }
+        totalUp(live)
+        publish(state)
       }
     } finally {
-      publish()
-      await stagehand?.close().catch(() => undefined)
+      liveRuns.delete(runId)
+      totalUp(live)
+      publish(state)
+      await live.stagehand?.close().catch(() => undefined)
     }
+
+    await persist(runId, failure ? "failed" : "completed", state, failure)
 
     if (failure) {
       throw new Error(failure)
@@ -128,4 +211,54 @@ export const runWorkflowTask = task({
 
     return { outputs: Object.fromEntries(outputsByTitle) }
   },
+  onCancel: async ({ ctx }: { ctx: { run: { id: string } } }) => {
+    const live = liveRuns.get(ctx.run.id)
+    if (!live) return
+    liveRuns.delete(ctx.run.id)
+
+    live.state = markStopped(live.state)
+    totalUp(live)
+    publish(live.state)
+    await metadata.flush().catch(() => undefined)
+    await persist(ctx.run.id, "stopped", live.state)
+    await live.stagehand?.close().catch(() => undefined)
+  },
 })
+
+// Token usage of a browser step and a screenshot of where it left the page.
+// Neither may fail the run.
+async function recordBrowserStep(
+  stagehand: Stagehand,
+  runId: string,
+  nodeId: string,
+  usageBefore: TokenUsage | undefined
+) {
+  let usage: TokenUsage | undefined
+  try {
+    const after = await readUsage(stagehand)
+    usage = {
+      inputTokens: after.inputTokens - (usageBefore?.inputTokens ?? 0),
+      outputTokens: after.outputTokens - (usageBefore?.outputTokens ?? 0),
+    }
+  } catch {
+    // Metrics are best effort.
+  }
+
+  let hasScreenshot = false
+  try {
+    const page = stagehand.context.activePage()
+    if (page) {
+      const jpeg = await page.screenshot({
+        type: "jpeg",
+        quality: 55,
+        timeout: 5000,
+      })
+      await saveScreenshot(runId, nodeId, jpeg)
+      hasScreenshot = true
+    }
+  } catch (error) {
+    logger.warn("Could not save a screenshot", { error: String(error) })
+  }
+
+  return { usage, hasScreenshot }
+}

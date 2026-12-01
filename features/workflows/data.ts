@@ -1,7 +1,7 @@
 import { and, desc, eq } from "drizzle-orm"
 
 import { db } from "@/lib/db"
-import { workflows } from "@/lib/db/schema"
+import { workflowRuns, workflows } from "@/lib/db/schema"
 import type { WorkflowGraph } from "./nodes/workflow-graph"
 
 export function listWorkflows(orgId: string) {
@@ -45,4 +45,25 @@ export function deleteWorkflow(orgId: string, id: string) {
     .delete(workflows)
     .where(and(eq(workflows.orgId, orgId), eq(workflows.id, id)))
     .returning({ id: workflows.id })
+}
+
+export function insertRun(
+  run: Pick<
+    typeof workflowRuns.$inferInsert,
+    "id" | "workflowId" | "orgId" | "triggeredBy"
+  >
+) {
+  return db
+    .insert(workflowRuns)
+    .values({ ...run, status: "running" })
+    .onConflictDoNothing()
+}
+
+export async function getRun(orgId: string, runId: string) {
+  const [run] = await db
+    .select()
+    .from(workflowRuns)
+    .where(and(eq(workflowRuns.orgId, orgId), eq(workflowRuns.id, runId)))
+
+  return run
 }

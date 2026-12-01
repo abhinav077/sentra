@@ -8,7 +8,10 @@ type GraphNode = WorkflowGraph["nodes"][number]
 type GraphEdge = WorkflowGraph["edges"][number]
 
 export type StepStatus =
-  "pending" | "running" | "success" | "failed" | "skipped"
+  "pending" | "running" | "success" | "failed" | "skipped" | "stopped"
+
+// AI tokens used by a step (or summed over a run).
+export type TokenUsage = { inputTokens: number; outputTokens: number }
 
 export type StepState = {
   status: StepStatus
@@ -16,16 +19,47 @@ export type StepState = {
   durationMs?: number
   output?: Record<string, unknown>
   error?: string
+  usage?: TokenUsage
+  // A screenshot of the page after the step, served by
+  // /api/runs/<runId>/screenshots/<nodeId>.
+  hasScreenshot?: boolean
 }
 
-// Published as run metadata under the "run" key, read live by the editor.
+export type BrowserInfo = {
+  provider: "browserbase" | "local"
+  sessionId?: string
+}
+
+// Published as run metadata under the "run" key, read live by the editor, and
+// saved to workflow_runs.state when the run ends.
 export type RunState = {
   order: string[]
   steps: Record<string, StepState>
+  browser?: BrowserInfo
+  usage?: TokenUsage
+  browserSeconds?: number
+  costUsd?: number
+}
+
+// Steps a cancelled run never finished.
+export function markStopped(state: RunState): RunState {
+  return {
+    ...state,
+    steps: Object.fromEntries(
+      Object.entries(state.steps).map(([id, step]) => [
+        id,
+        step.status === "running" || step.status === "pending"
+          ? { ...step, status: "stopped" as const }
+          : step,
+      ])
+    ),
+  }
 }
 
 export type RunWorkflowPayload = {
   workflowId: string
+  orgId: string
+  triggeredBy?: string
   graph: WorkflowGraph
 }
 
