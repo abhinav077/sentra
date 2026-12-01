@@ -20,6 +20,11 @@ export type NodeField = {
   placeholder?: string
   required?: boolean
   multiline?: boolean
+  // "fields" is a list of named, typed columns (see lib/extract-fields.ts),
+  // stored as JSON. Everything else is plain text.
+  input?: "fields"
+  // A line under the input in the Editor.
+  hint?: string
 }
 
 // One value a node produces when it runs. Downstream nodes reference it in
@@ -104,6 +109,12 @@ export const nodeRegistry = {
         placeholder: "All product names and prices",
         required: true,
         multiline: true,
+      },
+      {
+        key: "fields",
+        label: "Fields",
+        input: "fields",
+        hint: "Name the values you want and get one clean row per item. Leave empty for free text.",
       },
     ],
     outputs: [

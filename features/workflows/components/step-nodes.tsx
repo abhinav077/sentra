@@ -16,9 +16,11 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip"
+import { parseExtractFields } from "@/features/workflows/lib/extract-fields"
 import {
   nodeRegistry,
   type NodeDefinition,
+  type NodeField,
   type StepNodeType,
 } from "@/features/workflows/nodes/nodes-registery"
 import { cn } from "@/lib/utils"
@@ -64,6 +66,14 @@ function StepIcon({
       )}
     </div>
   )
+}
+
+// A field's value as the node shows it on one line.
+function fieldSummary(field: NodeField, value: string | undefined) {
+  if (field.input !== "fields") return value ?? ""
+  return parseExtractFields(value)
+    .map((item) => item.name)
+    .join(", ")
 }
 
 function NodeActions({ id }: { id: string }) {
@@ -186,24 +196,27 @@ function StepNodeComponent({ id, data, selected }: NodeProps<StepNodeType>) {
 
       {def.fields.length > 0 && (
         <div className="flex flex-col gap-1 border-t border-border px-3 py-2">
-          {def.fields.map((field) => (
-            <div
-              key={field.key}
-              className="flex min-w-0 items-baseline gap-3 text-xs"
-            >
-              <span className="shrink-0 text-muted-foreground">
-                {field.label}
-              </span>
-              <span
-                className={cn(
-                  "ml-auto truncate font-medium",
-                  !values[field.key] && "text-muted-foreground/60 italic"
-                )}
+          {def.fields.map((field: NodeField) => {
+            const summary = fieldSummary(field, values[field.key])
+            return (
+              <div
+                key={field.key}
+                className="flex min-w-0 items-baseline gap-3 text-xs"
               >
-                {values[field.key] || "Not set"}
-              </span>
-            </div>
-          ))}
+                <span className="shrink-0 text-muted-foreground">
+                  {field.label}
+                </span>
+                <span
+                  className={cn(
+                    "ml-auto truncate font-medium",
+                    !summary && "text-muted-foreground/60 italic"
+                  )}
+                >
+                  {summary || "Not set"}
+                </span>
+              </div>
+            )
+          })}
         </div>
       )}
 

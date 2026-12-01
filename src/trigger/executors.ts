@@ -1,8 +1,14 @@
 import type { Action, Stagehand } from "@browserbasehq/stagehand"
 import { logger } from "@trigger.dev/sdk"
 import { Resend } from "resend"
+import { z } from "zod"
 
 import type { StepState } from "@/features/workflows/lib/execution"
+import {
+  extractColumns,
+  parseExtractFields,
+  type ExtractFieldType,
+} from "@/features/workflows/lib/extract-fields"
 import { countCacheHit, getCachedActions, saveCachedActions } from "./run-store"
 import { StepInputError } from "./retry"
 import { stepCacheKey } from "./step-cache"
@@ -83,6 +89,15 @@ async function replayActions(
   return { ok: true as const, actions, healed, message }
 }
 
+// A value the page may not have is null rather than made up. Stagehand maps
+// url fields back to the real link targets.
+const FIELD_SCHEMAS: Record<ExtractFieldType, () => z.ZodType> = {
+  text: () => z.string().nullable(),
+  number: () => z.number().nullable(),
+  boolean: () => z.boolean().nullable(),
+  url: () => z.string().url().nullable(),
+}
+
 export const executors: Record<string, Executor> = {
   start: async () => ({ startedAt: new Date().toISOString() }),
 
@@ -156,10 +171,39 @@ export const executors: Record<string, Executor> = {
 
   extract: async ({ values, getStagehand, timeoutMs }) => {
     const instruction = required(values, "instruction", "Instruction")
+    const columns = extractColumns(parseExtractFields(values.fields))
     const stagehand = await getStagehand()
-    const result = await stagehand.extract(instruction, { timeout: timeoutMs })
+
+    // Without fields the answer is free text.
+    if (columns.length === 0) {
+      const result = await stagehand.extract(instruction, {
+        timeout: timeoutMs,
+      })
+      return {
+        extraction: result.extraction,
+        url: await currentUrl(stagehand),
+      }
+    }
+
+    // With fields it is a list of rows, one per item found on the page.
+    const row = z.object(
+      Object.fromEntries(
+        columns.map(({ key, name, type }) => [
+          key,
+          FIELD_SCHEMAS[type]().describe(name),
+        ])
+      )
+    )
+    const result = await stagehand.extract(
+      instruction,
+      z.object({ items: z.array(row) }),
+      { timeout: timeoutMs }
+    )
     return {
-      extraction: result.extraction,
+      // Columns in the order the fields were defined.
+      extraction: result.items.map((item: Record<string, unknown>) =>
+        Object.fromEntries(columns.map(({ key }) => [key, item[key] ?? null]))
+      ),
       url: await currentUrl(stagehand),
     }
   },

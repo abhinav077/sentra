@@ -59,6 +59,7 @@ import {
   renameReferences,
 } from "@/features/workflows/lib/execution"
 import { cn } from "@/lib/utils"
+import { FieldsInput } from "./fields-input"
 import { useRun } from "./run-context"
 import { useAddNode } from "./use-add-node"
 
@@ -276,10 +277,12 @@ function Inspector({ node }: { node: StepNodeType | undefined }) {
 
   const insertReference = (connection: Connection) => {
     const reference = createReference(connection.title, connection.key)
+    // References go into text fields only.
+    const textFields = def.fields.filter((field) => !field.input)
     const target =
-      def.fields.find((field) => field.key === lastFocus.current?.key) ??
-      def.fields.find((field) => field.multiline) ??
-      def.fields[0]
+      textFields.find((field) => field.key === lastFocus.current?.key) ??
+      textFields.find((field) => field.multiline) ??
+      textFields[0]
     if (!target) return
 
     const current = values[target.key] ?? ""
@@ -321,18 +324,29 @@ function Inspector({ node }: { node: StepNodeType | undefined }) {
                   </span>
                 )}
               </Label>
-              <FieldInput
-                field={field}
-                value={values[field.key] ?? ""}
-                onChange={(value) => setValue(field.key, value)}
-                onFocus={(element) => {
-                  lastFocus.current = {
-                    key: field.key,
-                    start: element.selectionStart ?? element.value.length,
-                    end: element.selectionEnd ?? element.value.length,
-                  }
-                }}
-              />
+              {field.input === "fields" ? (
+                <FieldsInput
+                  id={field.key}
+                  value={values[field.key] ?? ""}
+                  onChange={(value) => setValue(field.key, value)}
+                />
+              ) : (
+                <FieldInput
+                  field={field}
+                  value={values[field.key] ?? ""}
+                  onChange={(value) => setValue(field.key, value)}
+                  onFocus={(element) => {
+                    lastFocus.current = {
+                      key: field.key,
+                      start: element.selectionStart ?? element.value.length,
+                      end: element.selectionEnd ?? element.value.length,
+                    }
+                  }}
+                />
+              )}
+              {field.hint && (
+                <p className="text-xs text-muted-foreground">{field.hint}</p>
+              )}
               {brokenReferences(values[field.key] ?? "").map((referenced) => (
                 <p
                   key={referenced}

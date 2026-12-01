@@ -13,6 +13,7 @@ import {
   CircleX,
   LoaderCircle,
 } from "lucide-react"
+import { toast } from "sonner"
 
 import {
   ResizableHandle,
@@ -24,6 +25,11 @@ import {
   formatDuration,
   type StepState,
 } from "@/features/workflows/lib/execution"
+import {
+  isTable,
+  toCsv,
+  type TableRow,
+} from "@/features/workflows/lib/extract-fields"
 import {
   nodeRegistry,
   type StepNodeType,
@@ -322,6 +328,41 @@ function OutputView({
   )
 }
 
+const headerAction = "pt-1 text-xs text-muted-foreground hover:text-foreground"
+
+// Download and copy for a step whose output holds a table (a typed Extract).
+function TableActions({ rows, title }: { rows: TableRow[]; title: string }) {
+  const download = () => {
+    // The BOM makes Excel read the file as UTF-8.
+    const blob = new Blob(["\uFEFF", toCsv(rows)], {
+      type: "text/csv;charset=utf-8",
+    })
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement("a")
+    link.href = url
+    link.download = `${title.replace(/[^\w -]+/g, "").trim() || "extract"}.csv`
+    link.click()
+    URL.revokeObjectURL(url)
+  }
+
+  const copy = () =>
+    navigator.clipboard.writeText(JSON.stringify(rows, null, 2)).then(
+      () => toast.success(`Copied ${rows.length} rows as JSON`),
+      () => toast.error("Unable to copy")
+    )
+
+  return (
+    <>
+      <button type="button" onClick={download} className={headerAction}>
+        Download CSV
+      </button>
+      <button type="button" onClick={copy} className={headerAction}>
+        Copy JSON
+      </button>
+    </>
+  )
+}
+
 // The step whose output to show when none is picked: the failed one, else
 // the one running, else the last one that produced something (Start's output
 // is just a timestamp, so it only counts when nothing else ran).
@@ -435,6 +476,12 @@ export function LogsPanel() {
     return logs
   }
 
+  const selectedStep = run.state.steps[selectedLogId]
+  const table =
+    selectedStep?.status === "success"
+      ? Object.values(selectedStep.output ?? {}).find(isTable)
+      : undefined
+
   return (
     <ResizablePanelGroup orientation="horizontal">
       <ResizablePanel minSize="12rem">{logs}</ResizablePanel>
@@ -451,21 +498,29 @@ export function LogsPanel() {
                 </span>
               )}
             </PanelLabel>
-            {run.state.steps[selectedLogId]?.status === "success" && (
-              <button
-                type="button"
-                onClick={() => setShowRaw((raw) => !raw)}
-                className="pt-1 text-xs text-muted-foreground hover:text-foreground"
-              >
-                {showRaw ? "Readable view" : "Raw JSON"}
-              </button>
+            {selectedStep?.status === "success" && (
+              <div className="flex shrink-0 items-center gap-3">
+                {table && (
+                  <TableActions
+                    rows={table}
+                    title={infoById.get(selectedLogId)?.title ?? "extract"}
+                  />
+                )}
+                <button
+                  type="button"
+                  onClick={() => setShowRaw((raw) => !raw)}
+                  className={headerAction}
+                >
+                  {showRaw ? "Readable view" : "Raw JSON"}
+                </button>
+              </div>
             )}
           </div>
           <div className="min-h-0 flex-1 overflow-y-auto pb-3">
             <OutputView
               runId={run.id}
               nodeId={selectedLogId}
-              step={run.state.steps[selectedLogId]}
+              step={selectedStep}
               showRaw={showRaw}
             />
           </div>
