@@ -19,6 +19,13 @@ out each step while the canvas and the logs panel update live.
   | Observe | Lists matching elements and actions on the page | `actions`, `url` |
   | Agent | Multi-step autonomous task | `message`, `success`, `url` |
   | Send Email | Sends an email through Resend | `id` |
+  | HTTP Request | Calls an API or a URL without the browser (public addresses only) | `status`, `body`, `ok` |
+  | Condition | Continues on its True or its False output | `result` |
+  | Loop | Repeats the steps on "For each" once per item, then continues from "Done" | `item`, `index` (inside); `count`, `results` (after) |
+  | Wait | Pauses for up to 300 seconds | `seconds` |
+  | Screenshot | Saves a picture of the current page (visible part or full page) | `url`, `title` |
+  | Send to Slack / Discord | Posts a message to an incoming webhook | `ok` |
+  | Google Sheets | Appends rows to a sheet shared with the service account | `rows`, `range`, `url` |
 - **Connections**: any field can reference an upstream output as
   `{{Node Title.key}}`. The Editor tab lists the available ones as clickable chips.
 - **Runs**: Trigger.dev runs the graph in dependency order using Stagehand on
