@@ -9,6 +9,7 @@ import { after } from "next/server"
 import { getLiveblocks } from "@/lib/liveblocks"
 import type { runWorkflowTask } from "@/src/trigger/run-workflow"
 import {
+  clearStepCache,
   createWorkflow,
   deleteWorkflow,
   insertRun,
@@ -124,4 +125,26 @@ export async function cancelRunAction(runId: string) {
   }
 
   await runs.cancel(runId)
+}
+
+export async function clearStepCacheAction(workflowId: string) {
+  const orgId = await requireOrg()
+
+  if (!(await getWorkflow(orgId, workflowId))) {
+    throw new Error("Workflow not found")
+  }
+
+  return clearStepCache(workflowId)
+}
+
+// The saved result of a run once it has finished (null while it's running).
+// Realtime metadata can miss a run's last update, so the editor reads the
+// final state from the database.
+export async function getFinishedRunAction(runId: string) {
+  const orgId = await requireOrg()
+  const run = await getRun(orgId, runId)
+  if (!run || run.status === "running") return null
+
+  const { id, status, state, error, startedAt } = run
+  return { id, status, state, error, startedAt }
 }

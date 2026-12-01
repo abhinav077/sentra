@@ -169,10 +169,58 @@ function StepRow({
       {step.status === "stopped" && (
         <span className="text-xs text-muted-foreground">stopped</span>
       )}
+      <StepBadges step={step} />
       <span className="ml-auto shrink-0 text-xs text-muted-foreground tabular-nums">
         {step.durationMs !== undefined && formatDuration(step.durationMs)}
       </span>
     </button>
+  )
+}
+
+const CACHE_LABEL = {
+  hit: {
+    label: "Cached",
+    note: "Replayed from the step cache. No AI was used.",
+    className: "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400",
+  },
+  healed: {
+    label: "Healed",
+    note: "The saved action had stopped working, so the AI found the element again and updated the cache.",
+    className: "bg-amber-500/10 text-amber-600 dark:text-amber-400",
+  },
+} as const
+
+// Small labels after a step's name: how the cache was used and how many
+// times the step was retried. A first run ("miss") gets no label.
+function StepBadges({ step }: { step: StepState }) {
+  const cache = step.cache && step.cache !== "miss" && CACHE_LABEL[step.cache]
+  const retries = step.retries?.length ?? 0
+  if (!cache && retries === 0) return null
+
+  return (
+    <span className="flex shrink-0 items-center gap-1">
+      {cache && (
+        <span
+          title={cache.note}
+          className={cn(
+            "rounded px-1.5 py-0.5 text-[0.6875rem] leading-none font-medium",
+            cache.className
+          )}
+        >
+          {cache.label}
+        </span>
+      )}
+      {retries > 0 && (
+        <span
+          title="Earlier attempts failed and the step was tried again"
+          className="rounded bg-muted px-1.5 py-0.5 text-[0.6875rem] leading-none font-medium text-muted-foreground"
+        >
+          {step.status === "running"
+            ? `Attempt ${retries + 1}`
+            : `Retried ${retries}×`}
+        </span>
+      )}
+    </span>
   )
 }
 
@@ -213,7 +261,9 @@ function OutputView({
     ) : (
       <p className="text-sm text-muted-foreground">
         {step.status === "running"
-          ? "Running…"
+          ? step.retries?.length
+            ? `Trying again (attempt ${step.retries.length + 1})…`
+            : "Running…"
           : step.status === "skipped"
             ? "Skipped because an earlier step failed."
             : step.status === "stopped"
@@ -229,6 +279,23 @@ function OutputView({
   return (
     <div className="flex flex-col gap-3 px-3">
       {body}
+      {step.retries && step.retries.length > 0 && (
+        <div className="flex flex-col gap-1 text-xs text-muted-foreground">
+          {step.retries.map((retry, index) => (
+            <p key={index}>
+              <span className="font-medium text-foreground">
+                Attempt {index + 1} failed
+              </span>{" "}
+              after {formatDuration(retry.durationMs)}: {retry.error}
+            </p>
+          ))}
+        </div>
+      )}
+      {step.cache && step.cache !== "miss" && (
+        <p className="text-xs text-muted-foreground">
+          {CACHE_LABEL[step.cache].note}
+        </p>
+      )}
       {tokens > 0 && (
         <p className="text-xs text-muted-foreground">
           AI tokens: {formatTokens(step.usage!.inputTokens)} in ·{" "}

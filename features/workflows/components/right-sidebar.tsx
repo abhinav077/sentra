@@ -8,6 +8,7 @@ import {
   useStore,
 } from "@xyflow/react"
 import {
+  Eraser,
   MoreHorizontal,
   Play,
   Square,
@@ -47,7 +48,10 @@ import { ResizablePanel } from "@/components/ui/resizable"
 import { Spinner } from "@/components/ui/spinner"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Textarea } from "@/components/ui/textarea"
-import { deleteWorkflowAction } from "@/features/workflows/action"
+import {
+  clearStepCacheAction,
+  deleteWorkflowAction,
+} from "@/features/workflows/action"
 import {
   createReference,
   getAncestors,
@@ -466,6 +470,19 @@ function ActionsMenu({ workflowId }: { workflowId: string }) {
     })
   }
 
+  const handleClearCache = async () => {
+    try {
+      const removed = await clearStepCacheAction(workflowId)
+      toast.success(
+        removed > 0
+          ? "Step cache cleared. The next run will use the AI again."
+          : "The step cache is already empty."
+      )
+    } catch {
+      toast.error("Unable to clear the step cache")
+    }
+  }
+
   return (
     <>
       <DropdownMenu>
@@ -475,6 +492,13 @@ function ActionsMenu({ workflowId }: { workflowId: string }) {
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="start" className="min-w-48">
+          <DropdownMenuItem
+            className="text-xs [&_svg:not([class*='size-'])]:size-3.5"
+            onSelect={handleClearCache}
+          >
+            <Eraser />
+            Clear step cache
+          </DropdownMenuItem>
           <DropdownMenuItem
             variant="destructive"
             className="text-xs [&_svg:not([class*='size-'])]:size-3.5"

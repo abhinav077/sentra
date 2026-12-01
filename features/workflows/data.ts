@@ -1,7 +1,12 @@
 import { and, desc, eq } from "drizzle-orm"
 
 import { db } from "@/lib/db"
-import { runScreenshots, workflowRuns, workflows } from "@/lib/db/schema"
+import {
+  runScreenshots,
+  stepCache,
+  workflowRuns,
+  workflows,
+} from "@/lib/db/schema"
 import type { WorkflowGraph } from "./nodes/workflow-graph"
 
 export function listWorkflows(orgId: string) {
@@ -122,4 +127,14 @@ export async function getRunScreenshot(
     )
 
   return row
+}
+
+// Forgets what the workflow's Act steps resolved to, so the next run asks the
+// AI again. Returns how many cached steps were removed.
+export async function clearStepCache(workflowId: string) {
+  const removed = await db
+    .delete(stepCache)
+    .where(eq(stepCache.workflowId, workflowId))
+    .returning({ nodeId: stepCache.nodeId })
+  return removed.length
 }
