@@ -1,0 +1,10 @@
+{
+  "requests": 40,
+  "limit": 10,
+  "passed": 10,
+  "refused": 30,
+  "counted": 40,
+  "ms": 3185,
+  "ok": true,
+  "at": "2026-12-03T10:26:36.229Z"
+}
