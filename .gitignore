@@ -57,3 +57,6 @@ next-env.d.ts
 /.clerk/
 
 .trigger
+
+# local study notes (deep dive), never committed
+/notes/
